@@ -35,9 +35,11 @@ class ExampleRobolectricTest {
     val composeRule = createEmptyComposeRule()
 
     @Test
-    fun appNameIsRover() {
+    fun appNameAndSemanticVersionAreConfigured() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("Rover", context.getString(R.string.app_name))
+        assertTrue(Regex("^\\d+\\.\\d+\\.\\d+$").matches(BuildConfig.VERSION_NAME))
+        assertTrue(BuildConfig.VERSION_CODE >= 1)
     }
 
     @Test

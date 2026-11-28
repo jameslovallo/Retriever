@@ -62,6 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.MountedRemote
 import com.example.model.ProviderCategory
@@ -312,7 +313,7 @@ private fun RoverHeaderBar(
                     }
                 }
                 Text(
-                    text = stringResource(R.string.home_subtitle),
+                    text = "v${BuildConfig.VERSION_NAME} • ${stringResource(R.string.home_subtitle)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

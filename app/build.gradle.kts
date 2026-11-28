@@ -1,8 +1,10 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
 import java.io.FileOutputStream
+import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.Properties
 import java.util.zip.GZIPInputStream
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
@@ -127,11 +129,31 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val versionPropsText = providers.fileContents(
+      rootProject.layout.projectDirectory.file("version.properties")
+    ).asText.orNull.orEmpty()
+    val versionProps = Properties().apply {
+      if (versionPropsText.isNotBlank()) {
+        load(StringReader(versionPropsText))
+      }
+    }
+    val semverMajor = versionProps.getProperty("VERSION_MAJOR", "1").trim().toInt()
+    val semverMinor = versionProps.getProperty("VERSION_MINOR", "0").trim().toInt()
+    val semverPatch = versionProps.getProperty("VERSION_PATCH", "0").trim().toInt()
+    val propVersionCode = versionProps.getProperty("VERSION_CODE", "1").trim().toInt()
+
+    val resolvedVersionName = (project.findProperty("versionName") as? String)
+      ?.takeIf { it.isNotBlank() }
+      ?: "$semverMajor.$semverMinor.$semverPatch"
+    val resolvedVersionCode = (project.findProperty("versionCode") as? String)
+      ?.toIntOrNull()
+      ?: propVersionCode
+
     applicationId = "com.aistudio.rover.mklpqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

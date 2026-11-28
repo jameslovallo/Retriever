@@ -1,0 +1,145 @@
+name: Build & Release APKs
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify release signing secrets are configured
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing required signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD). Add your persistent upload keystore secrets in GitHub Repository Settings -> Secrets and variables -> Actions so all release APKs and Play Store AABs share the exact same signature."
+            exit 1
+          fi
+
+      - name: Bump semantic version (+0.0.1) in version.properties
+        id: bump_version
+        run: |
+          if [ ! -f version.properties ]; then
+            printf "VERSION_MAJOR=1\nVERSION_MINOR=0\nVERSION_PATCH=0\nVERSION_CODE=1\n" > version.properties
+          fi
+
+          MAJOR=$(grep '^VERSION_MAJOR=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          MINOR=$(grep '^VERSION_MINOR=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          PATCH=$(grep '^VERSION_PATCH=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          CODE=$(grep '^VERSION_CODE=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+
+          NEW_PATCH=$((PATCH + 1))
+          NEW_CODE=$((CODE + 1))
+          NEW_VERSION="${MAJOR}.${MINOR}.${NEW_PATCH}"
+
+          printf "# Semantic Versioning source of truth shared by GitHub Releases and Google Play.\n# Each CI build increments VERSION_PATCH by 1 (+0.0.1) and VERSION_CODE by 1.\nVERSION_MAJOR=%s\nVERSION_MINOR=%s\nVERSION_PATCH=%s\nVERSION_CODE=%s\n" \
+            "$MAJOR" "$MINOR" "$NEW_PATCH" "$NEW_CODE" > version.properties
+
+          echo "version_name=${NEW_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Bumped version to v${NEW_VERSION} (versionCode=${NEW_CODE})"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Decode debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Decode persistent release upload keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/my-upload-key.jks"
+          echo "KEYSTORE_PATH=${{ runner.temp }}/my-upload-key.jks" >> "$GITHUB_ENV"
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK, Signed Release APK, and Signed Play AAB
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle :app:assembleDebug :app:assembleRelease :app:bundleRelease --no-daemon
+
+      - name: Verify release APK signature and semantic version metadata
+        run: |
+          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
+
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name "aapt2" | sort -V | tail -n 1)
+          "$AAPT2" dump badging "$RELEASE_APK" | grep -E "package:|versionCode|versionName"
+
+      - name: Commit bumped version.properties and tag release
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.properties
+          git commit -m "chore(release): bump version to v${{ steps.bump_version.outputs.version_name }} [skip ci]"
+          git tag -a "v${{ steps.bump_version.outputs.version_name }}" -m "Rover v${{ steps.bump_version.outputs.version_name }}"
+          git push origin HEAD:main --follow-tags
+
+      - name: Prepare versioned release artifacts
+        run: |
+          mkdir -p dist
+          VER="${{ steps.bump_version.outputs.version_name }}"
+          cp "app/build/outputs/apk/debug/app-debug.apk" "dist/Rover-v${VER}-debug.apk"
+          cp "app/build/outputs/apk/release/app-release.apk" "dist/Rover-v${VER}-release.apk"
+          cp "app/build/outputs/bundle/release/app-release.aab" "dist/Rover-v${VER}-release.aab"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rover-v${{ steps.bump_version.outputs.version_name }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.bump_version.outputs.version_name }}
+          name: Rover v${{ steps.bump_version.outputs.version_name }}
+          body: |
+            Automated build of **Rover v${{ steps.bump_version.outputs.version_name }}** (`versionCode` `${{ steps.bump_version.outputs.version_code }}`).
+
+            - `Rover-v${{ steps.bump_version.outputs.version_name }}-release.apk`: Signed release APK (consistent upload keystore for seamless in-place updates).
+            - `Rover-v${{ steps.bump_version.outputs.version_name }}-release.aab`: Signed Android App Bundle for Google Play (`versionName=${{ steps.bump_version.outputs.version_name }}`, `versionCode=${{ steps.bump_version.outputs.version_code }}`).
+            - `Rover-v${{ steps.bump_version.outputs.version_name }}-debug.apk`: Debug APK.
+          files: |
+            dist/Rover-v${{ steps.bump_version.outputs.version_name }}-debug.apk
+            dist/Rover-v${{ steps.bump_version.outputs.version_name }}-release.apk
+            dist/Rover-v${{ steps.bump_version.outputs.version_name }}-release.aab
