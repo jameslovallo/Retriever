@@ -12,12 +12,19 @@
     <string name="permissions_status_required">Required</string>
     <string name="permissions_status_active">System Ready</string>
 
-    <!-- Home & Grid -->
-    <string name="home_subtitle">Native File Picker Extension</string>
+    <!-- Home & Pager Tabs -->
+    <string name="home_subtitle">Native File Manager Extension</string>
+    <string name="tab_files_label">Files</string>
+    <string name="tab_remotes_label">Remotes</string>
+    <string name="open_system_files">Open System Files</string>
     <string name="open_native_picker">Open File Picker</string>
+    <string name="system_files_card_title">System File Manager</string>
+    <string name="system_files_card_subtitle">Uses Android\'s native DocumentsUI explorer directly so you can browse, copy, move, and manage files across local storage and your mounted cloud drives.</string>
+    <string name="auto_open_files_title">Open System Files automatically</string>
+    <string name="auto_open_files_subtitle">Launch the built-in file manager right when Rover opens; press Back anytime to switch to Remotes.</string>
     <string name="mounted_volumes_title">Mounted Volumes</string>
     <string name="mounted_volumes_empty_title">No volumes mounted yet</string>
-    <string name="mounted_volumes_empty_desc">Tap any rclone provider below to authenticate an account, give it a unique name, and expose it directly inside Android\'s native file picker.</string>
+    <string name="mounted_volumes_empty_desc">Switch to the Remotes tab or tap below to authenticate an rclone cloud provider and mount it into Android\'s system file manager.</string>
     <string name="providers_title">Rclone Storage Providers</string>
     <string name="search_providers_hint">Search providers, S3, Drive, WebDAV…</string>
     <string name="add_another_account">Add another account</string>

@@ -6,11 +6,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.RoverApplication
 import com.example.data.RemoteRepository
+import com.example.data.RoverPreferences
 import com.example.model.MountedRemote
 import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
 import com.example.model.RcloneProviderCatalog
 import com.example.rclone.RcloneRuntimeInfo
+import com.example.saf.SystemFileManagerLauncher
 import com.example.sync.RoverSyncService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,12 +46,14 @@ data class RoverUiState(
     val runtimeInfo: RcloneRuntimeInfo? = null,
     val authFlow: AuthFlowState = AuthFlowState(),
     val managingVolume: MountedRemote? = null,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val autoOpenFilesOnLaunch: Boolean? = null
 )
 
 class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: RemoteRepository = (application as RoverApplication).repository
+    private val preferences = RoverPreferences(application)
 
     private val _searchQuery = MutableStateFlow("")
     private val _selectedCategory = MutableStateFlow<ProviderCategory?>(null)
@@ -69,7 +73,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         _runtimeInfo,
         _authFlow,
         _managingVolumeId,
-        _statusMessage
+        _statusMessage,
+        preferences.autoOpenFilesOnLaunch
     ) { values ->
         val query = values[0] as String
         val category = values[1] as ProviderCategory?
@@ -81,6 +86,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val auth = values[5] as AuthFlowState
         val managingId = values[6] as String?
         val msg = values[7] as String?
+        val autoOpen = values[8] as Boolean
 
         val filtered = all.filter { provider ->
             val matchesCat = category == null || provider.category == category
@@ -99,7 +105,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             runtimeInfo = runtime,
             authFlow = auth,
             managingVolume = remotes.firstOrNull { it.id == managingId },
-            statusMessage = msg
+            statusMessage = msg,
+            autoOpenFilesOnLaunch = autoOpen
         )
     }.stateIn(
         scope = viewModelScope,
@@ -131,6 +138,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    fun setAutoOpenFilesOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAutoOpenFilesOnLaunch(enabled)
+        }
     }
 
     fun openProviderAuth(provider: RcloneProvider) {
@@ -362,12 +375,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         openProviderAuth(provider)
     }
 
-    fun createOpenPickerIntent(): Intent {
-        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-        }
-    }
+    fun createOpenPickerIntent(): Intent = SystemFileManagerLauncher.createOpenPickerIntent()
 
     private fun isNameUniqueLocally(name: String): Boolean {
         val trimmed = name.trim()

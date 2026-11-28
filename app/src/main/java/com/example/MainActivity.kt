@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
                             onOpenNativePicker = {
                                 nativePickerLauncher.launch(viewModel.createOpenPickerIntent())
                             },
+                            onAutoOpenFilesChanged = viewModel::setAutoOpenFilesOnLaunch,
                             onDismissAuthSheet = viewModel::closeProviderAuth,
                             onAuthFieldChange = viewModel::updateFieldValue,
                             onAuthTokenJsonChange = viewModel::updateOAuthTokenJson,

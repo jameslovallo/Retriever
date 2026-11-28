@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -43,7 +44,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun permissionsGateShownUntilGrantedThenShowsProvidersGrid() {
+    fun permissionsGateShownUntilGrantedThenShowsFilesPrimaryTabAndRemotesTab() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val shadowApp = shadowOf(app)
         shadowApp.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
@@ -56,6 +57,14 @@ class ExampleRobolectricTest {
 
             shadowApp.grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             scenario.recreate()
+            composeRule.waitForIdle()
+
+            // Primary page in pager is the "Files" tab
+            composeRule.onNodeWithTag("files_tab_page").assertIsDisplayed()
+            composeRule.onNodeWithTag("open_system_files_button").assertIsDisplayed()
+
+            // Switching to "Remotes" tab reveals the storage providers grid
+            composeRule.onNodeWithTag("tab_remotes").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
         }
@@ -205,5 +214,25 @@ class ExampleRobolectricTest {
             runCatching { echoServer.close() }
             echoThread.join(1000)
         }
+    }
+
+    @Test
+    fun systemFileManagerLauncherResolvesDocumentsUiFilesActivity() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val shadowPm = shadowOf(app.packageManager)
+        val component = android.content.ComponentName(
+            "com.google.android.documentsui",
+            "com.android.documentsui.files.FilesActivity"
+        )
+        shadowPm.addActivityIfNotPresent(component)
+        val launcherFilter = android.content.IntentFilter(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        shadowPm.addIntentFilterForActivity(component, launcherFilter)
+
+        val resolved = com.example.saf.SystemFileManagerLauncher.resolveSystemFileManagerTarget(app)
+        assertNotNull(resolved)
+        assertEquals("com.google.android.documentsui", resolved!!.packageName)
+        assertEquals("com.android.documentsui.files.FilesActivity", resolved.activityClassName)
     }
 }

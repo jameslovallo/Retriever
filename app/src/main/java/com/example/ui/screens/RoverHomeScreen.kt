@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -25,38 +24,50 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,12 +78,15 @@ import com.example.R
 import com.example.model.MountedRemote
 import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
+import com.example.saf.SystemFileManagerLauncher
 import com.example.ui.RoverUiState
 import com.example.ui.components.MountProviderSheet
 import com.example.ui.components.RoverDogBadge
 import com.example.ui.components.VolumeManageSheet
 import com.example.ui.components.iconForProvider
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoverHomeScreen(
     uiState: RoverUiState,
@@ -81,6 +95,7 @@ fun RoverHomeScreen(
     onProviderClick: (RcloneProvider) -> Unit,
     onVolumeClick: (MountedRemote) -> Unit,
     onOpenNativePicker: () -> Unit,
+    onAutoOpenFilesChanged: (Boolean) -> Unit,
     onDismissAuthSheet: () -> Unit,
     onAuthFieldChange: (String, String) -> Unit,
     onAuthTokenJsonChange: (String) -> Unit,
@@ -101,7 +116,28 @@ fun RoverHomeScreen(
     onClearStatus: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val scope = rememberCoroutineScope()
+
+    val systemTarget = remember(context) {
+        SystemFileManagerLauncher.resolveSystemFileManagerTarget(context)
+    }
+    var hasAutoLaunchedSystemFiles by rememberSaveable { mutableStateOf(false) }
+
+    // Match com.marc.files strategy on launch: immediately invoke the built-in system
+    // DocumentsUI file manager when available and auto-open is enabled, returning to the
+    // Files/Remotes pager whenever the user presses Back.
+    LaunchedEffect(uiState.autoOpenFilesOnLaunch, systemTarget) {
+        if (!hasAutoLaunchedSystemFiles && uiState.autoOpenFilesOnLaunch == true && systemTarget != null) {
+            hasAutoLaunchedSystemFiles = true
+            SystemFileManagerLauncher.launchSystemFileManager(
+                context = context,
+                allowPickerFallback = false
+            )
+        }
+    }
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
@@ -109,6 +145,10 @@ fun RoverHomeScreen(
             snackbarHostState.showSnackbar(msg)
             onClearStatus()
         }
+    }
+
+    BackHandler(enabled = pagerState.currentPage == 1) {
+        scope.launch { pagerState.animateScrollToPage(0) }
     }
 
     val countsByProvider = remember(uiState.mountedRemotes) {
@@ -121,119 +161,124 @@ fun RoverHomeScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 156.dp),
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .testTag("providers_grid"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Expressive Header Bar
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                RoverHeaderBar(
-                    rcloneVersion = uiState.runtimeInfo?.version ?: "latest",
-                    onOpenNativePicker = onOpenNativePicker
-                )
-            }
+            RoverHeaderBar(
+                rcloneVersion = uiState.runtimeInfo?.version ?: "latest",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
 
-            // Mounted Volumes Strip
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                MountedVolumesSection(
-                    volumes = uiState.mountedRemotes,
-                    onVolumeClick = onVolumeClick
-                )
-            }
-
-            // Search & Filter Controls
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = stringResource(R.string.providers_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "${uiState.providers.size} backends",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = uiState.searchQuery,
-                        onValueChange = onSearchChange,
-                        placeholder = { Text(stringResource(R.string.search_providers_hint)) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Search, contentDescription = "Search storage providers")
-                        },
-                        trailingIcon = {
-                            if (uiState.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChange("") }) {
-                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(22.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("provider_search_input")
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = uiState.selectedCategory == null,
-                            onClick = { onCategorySelect(null) },
-                            label = { Text("All") }
-                        )
-                        ProviderCategory.entries.forEach { category ->
-                            FilterChip(
-                                selected = uiState.selectedCategory == category,
-                                onClick = {
-                                    onCategorySelect(
-                                        if (uiState.selectedCategory == category) null else category
-                                    )
+            PrimaryTabRow(
+                selectedTabIndex = pagerState.currentPage,
+                containerColor = MaterialTheme.colorScheme.background,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Tab(
+                    selected = pagerState.currentPage == 0,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                    modifier = Modifier.testTag("tab_files"),
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (pagerState.currentPage == 0) {
+                                    Icons.Rounded.FolderOpen
+                                } else {
+                                    Icons.Outlined.FolderOpen
                                 },
-                                label = { Text(category.label) }
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Text(stringResource(R.string.tab_files_label))
                         }
                     }
-                }
-            }
-
-            // All Rclone Providers Grid
-            items(
-                items = uiState.providers,
-                key = { it.id }
-            ) { provider ->
-                val mountedCount = countsByProvider[provider.id.lowercase()] ?: 0
-                ProviderGridCard(
-                    provider = provider,
-                    mountedCount = mountedCount,
-                    onClick = { onProviderClick(provider) }
+                )
+                Tab(
+                    selected = pagerState.currentPage == 1,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                    modifier = Modifier.testTag("tab_remotes"),
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (pagerState.currentPage == 1) {
+                                    Icons.Rounded.CloudQueue
+                                } else {
+                                    Icons.Outlined.CloudQueue
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(stringResource(R.string.tab_remotes_label))
+                            if (uiState.mountedRemotes.isNotEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = "${uiState.mountedRemotes.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 )
             }
 
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Spacer(modifier = Modifier.navigationBarsPadding())
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) { page ->
+                when (page) {
+                    0 -> FilesTabContent(
+                        mountedRemotes = uiState.mountedRemotes,
+                        systemTarget = systemTarget,
+                        autoOpenFilesOnLaunch = uiState.autoOpenFilesOnLaunch ?: true,
+                        onAutoOpenFilesChanged = onAutoOpenFilesChanged,
+                        onOpenSystemFiles = {
+                            SystemFileManagerLauncher.launchSystemFileManager(
+                                context = context,
+                                allowPickerFallback = true
+                            )
+                        },
+                        onOpenRemoteInFiles = { volume ->
+                            if (volume.isMounted) {
+                                SystemFileManagerLauncher.launchSystemFileManager(
+                                    context = context,
+                                    rootId = volume.id,
+                                    allowPickerFallback = true
+                                )
+                            } else {
+                                onVolumeClick(volume)
+                            }
+                        },
+                        onOpenNativePicker = onOpenNativePicker,
+                        onGoToRemotesTab = {
+                            scope.launch { pagerState.animateScrollToPage(1) }
+                        }
+                    )
+
+                    else -> RemotesTabContent(
+                        uiState = uiState,
+                        countsByProvider = countsByProvider,
+                        onSearchChange = onSearchChange,
+                        onCategorySelect = onCategorySelect,
+                        onProviderClick = onProviderClick,
+                        onVolumeClick = onVolumeClick
+                    )
+                }
             }
         }
     }
@@ -275,24 +320,139 @@ fun RoverHomeScreen(
 }
 
 @Composable
+private fun RemotesTabContent(
+    uiState: RoverUiState,
+    countsByProvider: Map<String, Int>,
+    onSearchChange: (String) -> Unit,
+    onCategorySelect: (ProviderCategory?) -> Unit,
+    onProviderClick: (RcloneProvider) -> Unit,
+    onVolumeClick: (MountedRemote) -> Unit
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 156.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("providers_grid"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Mounted Volumes Strip
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            MountedVolumesSection(
+                volumes = uiState.mountedRemotes,
+                onVolumeClick = onVolumeClick
+            )
+        }
+
+        // Search & Filter Controls
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.providers_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${uiState.providers.size} backends",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text(stringResource(R.string.search_providers_hint)) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = "Search storage providers")
+                    },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("provider_search_input")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = uiState.selectedCategory == null,
+                        onClick = { onCategorySelect(null) },
+                        label = { Text("All") }
+                    )
+                    ProviderCategory.entries.forEach { category ->
+                        FilterChip(
+                            selected = uiState.selectedCategory == category,
+                            onClick = {
+                                onCategorySelect(
+                                    if (uiState.selectedCategory == category) null else category
+                                )
+                            },
+                            label = { Text(category.label) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // All Rclone Providers Grid
+        items(
+            items = uiState.providers,
+            key = { it.id }
+        ) { provider ->
+            val mountedCount = countsByProvider[provider.id.lowercase()] ?: 0
+            ProviderGridCard(
+                provider = provider,
+                mountedCount = mountedCount,
+                onClick = { onProviderClick(provider) }
+            )
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Spacer(modifier = Modifier.navigationBarsPadding())
+        }
+    }
+}
+
+@Composable
 private fun RoverHeaderBar(
     rcloneVersion: String,
-    onOpenNativePicker: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxWidth()
         ) {
-            RoverDogBadge(size = 48.dp)
-            Column {
+            RoverDogBadge(size = 44.dp)
+            Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -317,29 +477,11 @@ private fun RoverHeaderBar(
                 Text(
                     text = "v${BuildConfig.VERSION_NAME} • ${stringResource(R.string.home_subtitle)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-
-        FilledTonalButton(
-            onClick = onOpenNativePicker,
-            shape = RoundedCornerShape(16.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("open_native_picker_button")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.FolderOpen,
-                contentDescription = stringResource(R.string.open_native_picker),
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.size(6.dp))
-            Text(
-                text = "Picker",
-                style = MaterialTheme.typography.labelLarge
-            )
         }
     }
 }
