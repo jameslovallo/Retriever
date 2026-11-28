@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Left floppy ear -->
+    <path
+        android:fillColor="@color/ic_launcher_foreground_color"
+        android:pathData="M31,37 C26,37 23,41 23,47 L23,58 C23,62 26,64 29,64 C31.5,64 33,62 33,59 L33,39 C33,37.8 32.1,37 31,37 Z" />
+
+    <!-- Right floppy ear -->
+    <path
+        android:fillColor="@color/ic_launcher_foreground_color"
+        android:pathData="M77,37 C82,37 85,41 85,47 L85,58 C85,62 82,64 79,64 C76.5,64 75,62 75,59 L75,39 C75,37.8 75.9,37 77,37 Z" />
+
+    <!-- Dog head (simplified front view) -->
+    <path
+        android:fillColor="@color/ic_launcher_foreground_color"
+        android:pathData="M54,30 C42,30 33,37 33,48 L33,57 C33,63.5 39,67 47,67 L61,67 C69,67 75,63.5 75,57 L75,48 C75,37 66,30 54,30 Z" />
+
+    <!-- Eyes -->
+    <path
+        android:fillColor="@color/ic_launcher_accent_color"
+        android:pathData="M44,42.8 A3.2,3.2 0 1,0 44,49.2 A3.2,3.2 0 1,0 44,42.8 Z M64,42.8 A3.2,3.2 0 1,0 64,49.2 A3.2,3.2 0 1,0 64,42.8 Z" />
+
+    <!-- Nose -->
+    <path
+        android:fillColor="@color/ic_launcher_accent_color"
+        android:pathData="M50,52.5 C50,51.2 51.5,50.5 54,50.5 C56.5,50.5 58,51.2 58,52.5 C58,54.5 55.5,57 54,57 C52.5,57 50,54.5 50,52.5 Z" />
+
+    <!-- Bone separation outline -->
+    <path
+        android:fillColor="@color/ic_launcher_background_color"
+        android:strokeColor="@color/ic_launcher_background_color"
+        android:strokeWidth="2.8"
+        android:strokeLineJoin="round"
+        android:pathData="M35,62 C33,62 31.4,63.6 31.4,65.6 C31.4,67.1 32.3,68.4 33.6,69 C32.3,69.6 31.4,70.9 31.4,72.4 C31.4,74.4 33,76 35,76 C36.8,76 38.3,74.7 38.6,73 L38.6,71.7 L69.4,71.7 L69.4,73 C69.7,74.7 71.2,76 73,76 C75,76 76.6,74.4 76.6,72.4 C76.6,70.9 75.7,69.6 74.4,69 C75.7,68.4 76.6,67.1 76.6,65.6 C76.6,63.6 75,62 73,62 C71.2,62 69.7,63.3 69.4,65 L69.4,66.3 L38.6,66.3 L38.6,65 C38.3,63.3 36.8,62 35,62 Z" />
+
+    <!-- Bone held in mouth -->
+    <path
+        android:fillColor="@color/ic_launcher_accent_color"
+        android:pathData="M35,62 C33,62 31.4,63.6 31.4,65.6 C31.4,67.1 32.3,68.4 33.6,69 C32.3,69.6 31.4,70.9 31.4,72.4 C31.4,74.4 33,76 35,76 C36.8,76 38.3,74.7 38.6,73 L38.6,71.7 L69.4,71.7 L69.4,73 C69.7,74.7 71.2,76 73,76 C75,76 76.6,74.4 76.6,72.4 C76.6,70.9 75.7,69.6 74.4,69 C75.7,68.4 76.6,67.1 76.6,65.6 C76.6,63.6 75,62 73,62 C71.2,62 69.7,63.3 69.4,65 L69.4,66.3 L38.6,66.3 L38.6,65 C38.3,63.3 36.8,62 35,62 Z" />
+</vector>

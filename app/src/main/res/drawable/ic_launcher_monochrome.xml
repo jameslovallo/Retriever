@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Left floppy ear -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M31,37 C26,37 23,41 23,47 L23,58 C23,62 26,64 29,64 C31.5,64 33,62 33,59 L33,39 C33,37.8 32.1,37 31,37 Z" />
+
+    <!-- Right floppy ear -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M77,37 C82,37 85,41 85,47 L85,58 C85,62 82,64 79,64 C76.5,64 75,62 75,59 L75,39 C75,37.8 75.9,37 77,37 Z" />
+
+    <!-- Dog head with eyes and nose punched out using evenOdd -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M54,30 C42,30 33,37 33,48 L33,57 C33,59 33.6,60.7 34.7,62 L35,62 C36.8,62 38.3,63.3 38.6,65 L38.6,65.3 L69.4,65.3 L69.4,65 C69.7,63.3 71.2,62 73,62 L73.3,62 C74.4,60.7 75,59 75,57 L75,48 C75,37 66,30 54,30 Z M44,42.8 A3.2,3.2 0 1,0 44,49.2 A3.2,3.2 0 1,0 44,42.8 Z M64,42.8 A3.2,3.2 0 1,0 64,49.2 A3.2,3.2 0 1,0 64,42.8 Z M50,52.5 C50,51.2 51.5,50.5 54,50.5 C56.5,50.5 58,51.2 58,52.5 C58,54.5 55.5,57 54,57 C52.5,57 50,54.5 50,52.5 Z" />
+
+    <!-- Bone silhouette separated cleanly -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M35,63.2 C33.6,63.2 32.6,64.2 32.6,65.6 C32.6,66.8 33.4,67.8 34.5,68.1 L34.5,69.9 C33.4,70.2 32.6,71.2 32.6,72.4 C32.6,73.8 33.6,74.8 35,74.8 C36.3,74.8 37.3,73.9 37.4,72.7 L37.4,70.7 L70.6,70.7 L70.6,72.7 C70.7,73.9 71.7,74.8 73,74.8 C74.4,74.8 75.4,73.8 75.4,72.4 C75.4,71.2 74.6,70.2 73.5,69.9 L73.5,68.1 C74.6,67.8 75.4,66.8 75.4,65.6 C75.4,64.2 74.4,63.2 73,63.2 C71.7,63.2 70.7,64.1 70.6,65.3 L70.6,67.3 L37.4,67.3 L37.4,65.3 C37.3,64.1 36.3,63.2 35,63.2 Z" />
+</vector>

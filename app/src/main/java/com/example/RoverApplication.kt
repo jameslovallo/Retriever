@@ -1,0 +1,37 @@
+package com.example
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import com.example.data.RemoteRepository
+
+class RoverApplication : Application() {
+
+    val repository: RemoteRepository by lazy {
+        RemoteRepository(applicationContext)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                TRANSFER_CHANNEL_ID,
+                getString(R.string.sync_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.sync_channel_desc)
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.createNotificationChannel(channel)
+        }
+    }
+
+    companion object {
+        const val TRANSFER_CHANNEL_ID = "rover_transfers"
+    }
+}

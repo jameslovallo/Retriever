@@ -1,0 +1,6 @@
+{
+  "name": "Rover",
+  "description": "Utility extending Android's native system file picker with rclone-backed cloud storage volumes via Storage Access Framework and direct system share-to-save integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

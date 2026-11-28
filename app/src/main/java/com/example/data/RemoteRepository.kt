@@ -1,0 +1,400 @@
+package com.example.data
+
+import android.content.Context
+import android.provider.DocumentsContract
+import com.example.model.MountedRemote
+import com.example.model.RcloneProvider
+import com.example.model.RemoteFileItem
+import com.example.model.VolumeSyncStatus
+import com.example.rclone.RcloneEngine
+import com.example.rclone.RcloneRuntimeInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+class RemoteRepository(
+    private val context: Context,
+    private val db: RoverDatabase = RoverDatabase.getInstance(context),
+    private val crypto: CryptoManager = CryptoManager(),
+    val rcloneEngine: RcloneEngine = RcloneEngine(context)
+) {
+    private val remoteDao = db.mountedRemoteDao()
+    private val docDao = db.cachedDocumentDao()
+
+    val safAuthority: String
+        get() = "${context.packageName}.documents"
+
+    fun observeMountedRemotes(): Flow<List<MountedRemote>> =
+        remoteDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    fun getRuntimeInfo(): RcloneRuntimeInfo = rcloneEngine.getRuntimeInfo()
+
+    suspend fun discoverDynamicProviders(): List<Pair<String, String>> =
+        rcloneEngine.discoverProviders()
+
+    suspend fun isVolumeNameUnique(name: String, excludeId: String = ""): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return false
+        return remoteDao.countByNameIgnoreCase(trimmed, excludeId) == 0
+    }
+
+    suspend fun mountNewRemote(
+        provider: RcloneProvider,
+        volumeName: String,
+        accountLabel: String,
+        configFields: Map<String, String>
+    ): Result<MountedRemote> = withContext(Dispatchers.IO) {
+        val cleanName = volumeName.trim()
+        if (cleanName.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Volume name cannot be empty"))
+        }
+        if (!isVolumeNameUnique(cleanName)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("A mounted volume named \"$cleanName\" already exists. Choose a unique name.")
+            )
+        }
+
+        val id = UUID.randomUUID().toString()
+        val sectionName = RcloneEngine.sanitizeSectionName(cleanName, id)
+        val now = System.currentTimeMillis()
+        val jsonPayload = JSONObject().apply {
+            configFields.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+        }.toString()
+
+        val entity = MountedRemoteEntity(
+            id = id,
+            volumeName = cleanName,
+            rcloneSectionName = sectionName,
+            providerId = provider.id,
+            providerDisplayName = provider.displayName,
+            accountLabel = accountLabel.ifBlank { provider.displayName },
+            encryptedConfigJson = crypto.encrypt(jsonPayload),
+            isMounted = true,
+            syncStatus = VolumeSyncStatus.MOUNTED.name,
+            lastSyncedAt = now,
+            createdAt = now
+        )
+
+        remoteDao.upsert(entity)
+        syncRcloneConfFile()
+
+        // Ensure local mount folder exists and test connection
+        rcloneEngine.getLocalMountDir(id)
+        val verify = rcloneEngine.verifyConnection(entity, configFields)
+        if (verify.isSuccess) {
+            val (used, total) = verify.getOrDefault(null to null)
+            remoteDao.updateSyncStats(id, System.currentTimeMillis(), VolumeSyncStatus.MOUNTED.name, used, total)
+        } else {
+            remoteDao.updateSyncStats(id, System.currentTimeMillis(), VolumeSyncStatus.MOUNTED.name, null, null)
+        }
+
+        notifySafRootsChanged()
+        Result.success(entity.toDomain())
+    }
+
+    suspend fun toggleMountState(remoteId: String, mount: Boolean) = withContext(Dispatchers.IO) {
+        val status = if (mount) VolumeSyncStatus.MOUNTED.name else VolumeSyncStatus.PAUSED.name
+        remoteDao.updateMountState(remoteId, mount, status)
+        syncRcloneConfFile()
+        notifySafRootsChanged()
+    }
+
+    suspend fun renameVolume(remoteId: String, newName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Volume name cannot be empty"))
+        }
+        if (!isVolumeNameUnique(trimmed, excludeId = remoteId)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Another volume is already named \"$trimmed\".")
+            )
+        }
+        val newSection = RcloneEngine.sanitizeSectionName(trimmed, remoteId)
+        remoteDao.renameVolume(remoteId, trimmed, newSection)
+        syncRcloneConfFile()
+        notifySafRootsChanged()
+        Result.success(Unit)
+    }
+
+    suspend fun syncRemoteNow(remoteId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val entity = remoteDao.getByIdSync(remoteId)
+            ?: return@withContext Result.failure(IllegalStateException("Volume not found"))
+        remoteDao.updateMountState(remoteId, entity.isMounted, VolumeSyncStatus.SYNCING.name)
+        val config = decryptConfig(entity)
+        val items = rcloneEngine.listDirectorySync(entity, config, "")
+        val rootDocId = "$remoteId:"
+        docDao.deleteByParentSync(rootDocId)
+        docDao.upsertAllSync(items.map { it.toEntity(rootDocId) })
+        val verify = rcloneEngine.verifyConnection(entity, config)
+        val (used, total) = verify.getOrDefault(entity.usedBytes to entity.totalBytes)
+        val finalStatus = if (entity.isMounted) VolumeSyncStatus.MOUNTED.name else VolumeSyncStatus.PAUSED.name
+        remoteDao.updateSyncStats(remoteId, System.currentTimeMillis(), finalStatus, used, total)
+        notifySafDocumentChanged(rootDocId)
+        Result.success(Unit)
+    }
+
+    suspend fun unmountAndDeleteRemote(remoteId: String) = withContext(Dispatchers.IO) {
+        docDao.deleteAllForRemoteSync(remoteId)
+        remoteDao.deleteById(remoteId)
+        rcloneEngine.getLocalMountDir(remoteId).deleteRecursively()
+        syncRcloneConfFile()
+        notifySafRootsChanged()
+    }
+
+    // --- Synchronous SAF Helpers (called on ContentProvider binder threads) ---
+
+    fun getMountedRemotesSync(): List<MountedRemote> =
+        remoteDao.getMountedSync().map { it.toDomain() }
+
+    fun getRemoteEntitySync(remoteId: String): MountedRemoteEntity? =
+        remoteDao.getByIdSync(remoteId)
+
+    fun decryptConfig(entity: MountedRemoteEntity): Map<String, String> {
+        val raw = crypto.decrypt(entity.encryptedConfigJson)
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { key -> put(key, obj.optString(key)) }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun listSafChildrenSync(parentDocumentId: String): List<RemoteFileItem> {
+        val (remoteId, relPath) = parseDocumentId(parentDocumentId)
+        val entity = remoteDao.getByIdSync(remoteId) ?: return emptyList()
+        val config = decryptConfig(entity)
+        val liveItems = rcloneEngine.listDirectorySync(entity, config, relPath)
+        docDao.deleteByParentSync(parentDocumentId)
+        if (liveItems.isNotEmpty()) {
+            docDao.upsertAllSync(liveItems.map { it.toEntity(parentDocumentId) })
+        }
+        return liveItems
+    }
+
+    fun getSafDocumentSync(documentId: String): RemoteFileItem? {
+        val (remoteId, relPath) = parseDocumentId(documentId)
+        val entity = remoteDao.getByIdSync(remoteId) ?: return null
+        if (relPath.isEmpty()) {
+            return RemoteFileItem(
+                documentId = "$remoteId:",
+                remoteId = remoteId,
+                path = "",
+                name = entity.volumeName,
+                mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
+                sizeBytes = 0L,
+                lastModifiedMs = entity.lastSyncedAt,
+                isDirectory = true
+            )
+        }
+        docDao.getByIdSync(documentId)?.let { return it.toDomain() }
+
+        // Refresh parent directory to locate item
+        val parentRel = relPath.substringBeforeLast('/', "")
+        val parentDocId = "$remoteId:$parentRel"
+        val siblings = listSafChildrenSync(parentDocId)
+        return siblings.firstOrNull { it.documentId == documentId }
+    }
+
+    fun searchSafDocumentsSync(rootId: String, query: String): List<RemoteFileItem> {
+        return docDao.searchSync(rootId, query).map { it.toDomain() }
+    }
+
+    fun prepareLocalReadFileSync(documentId: String): File? {
+        val (remoteId, relPath) = parseDocumentId(documentId)
+        val entity = remoteDao.getByIdSync(remoteId) ?: return null
+        val config = decryptConfig(entity)
+        val stagingFile = File(rcloneEngine.getLocalMountDir(remoteId), relPath)
+        val ok = rcloneEngine.downloadFileSync(entity, config, relPath, stagingFile)
+        return if (ok && stagingFile.exists()) stagingFile else null
+    }
+
+    fun prepareLocalWriteFileSync(documentId: String): File? {
+        val (remoteId, relPath) = parseDocumentId(documentId)
+        val stagingFile = File(rcloneEngine.getLocalMountDir(remoteId), relPath)
+        stagingFile.parentFile?.mkdirs()
+        if (!stagingFile.exists()) stagingFile.createNewFile()
+        return stagingFile
+    }
+
+    fun commitLocalWriteSync(documentId: String, stagingFile: File) {
+        val (remoteId, relPath) = parseDocumentId(documentId)
+        val entity = remoteDao.getByIdSync(remoteId) ?: return
+        val config = decryptConfig(entity)
+        rcloneEngine.uploadFileSync(entity, config, relPath, stagingFile)
+        val parentRel = relPath.substringBeforeLast('/', "")
+        val parentDocId = "$remoteId:$parentRel"
+        val fileName = relPath.substringAfterLast('/')
+        docDao.upsertSync(
+            CachedDocumentEntity(
+                documentId = documentId,
+                remoteId = remoteId,
+                parentDocumentId = parentDocId,
+                relativePath = relPath,
+                displayName = fileName,
+                mimeType = RcloneEngine.guessMimeType(fileName),
+                sizeBytes = stagingFile.length(),
+                lastModifiedMs = System.currentTimeMillis(),
+                isDirectory = false
+            )
+        )
+        notifySafDocumentChanged(parentDocId)
+    }
+
+    fun createSafDocumentSync(parentDocumentId: String, mimeType: String, displayName: String): String? {
+        val (remoteId, parentRel) = parseDocumentId(parentDocumentId)
+        val entity = remoteDao.getByIdSync(remoteId) ?: return null
+        val config = decryptConfig(entity)
+        val safeName = displayName.replace("/", "_")
+        val childRel = if (parentRel.isEmpty()) safeName else "$parentRel/$safeName"
+        val childDocId = "$remoteId:$childRel"
+        val isDir = mimeType == DocumentsContract.Document.MIME_TYPE_DIR
+
+        val ok = if (isDir) {
+            rcloneEngine.createDirectorySync(entity, config, childRel)
+        } else {
+            val file = prepareLocalWriteFileSync(childDocId) ?: return null
+            rcloneEngine.uploadFileSync(entity, config, childRel, file)
+        }
+        if (!ok) return null
+
+        docDao.upsertSync(
+            CachedDocumentEntity(
+                documentId = childDocId,
+                remoteId = remoteId,
+                parentDocumentId = parentDocumentId,
+                relativePath = childRel,
+                displayName = safeName,
+                mimeType = mimeType,
+                sizeBytes = 0L,
+                lastModifiedMs = System.currentTimeMillis(),
+                isDirectory = isDir
+            )
+        )
+        notifySafDocumentChanged(parentDocumentId)
+        return childDocId
+    }
+
+    fun deleteSafDocumentSync(documentId: String): Boolean {
+        val (remoteId, relPath) = parseDocumentId(documentId)
+        if (relPath.isEmpty()) return false
+        val entity = remoteDao.getByIdSync(remoteId) ?: return false
+        val config = decryptConfig(entity)
+        val existing = getSafDocumentSync(documentId)
+        val isDir = existing?.isDirectory ?: File(rcloneEngine.getLocalMountDir(remoteId), relPath).isDirectory
+        val ok = rcloneEngine.deleteItemSync(entity, config, relPath, isDir)
+        if (ok) {
+            docDao.deleteSubtreeSync(documentId)
+            val parentRel = relPath.substringBeforeLast('/', "")
+            notifySafDocumentChanged("$remoteId:$parentRel")
+        }
+        return ok
+    }
+
+    fun renameSafDocumentSync(documentId: String, newDisplayName: String): String? {
+        val (remoteId, oldRel) = parseDocumentId(documentId)
+        if (oldRel.isEmpty()) return null
+        val entity = remoteDao.getByIdSync(remoteId) ?: return null
+        val config = decryptConfig(entity)
+        val parentRel = oldRel.substringBeforeLast('/', "")
+        val safeNewName = newDisplayName.replace("/", "_")
+        val newRel = if (parentRel.isEmpty()) safeNewName else "$parentRel/$safeNewName"
+        val newDocId = "$remoteId:$newRel"
+        val ok = rcloneEngine.renameItemSync(entity, config, oldRel, newRel)
+        if (!ok) return null
+
+        val oldEntity = docDao.getByIdSync(documentId)
+        docDao.deleteSubtreeSync(documentId)
+        if (oldEntity != null) {
+            docDao.upsertSync(
+                oldEntity.copy(
+                    documentId = newDocId,
+                    relativePath = newRel,
+                    displayName = safeNewName,
+                    lastModifiedMs = System.currentTimeMillis()
+                )
+            )
+        }
+        notifySafDocumentChanged("$remoteId:$parentRel")
+        return newDocId
+    }
+
+    fun notifySafRootsChanged() {
+        runCatching {
+            context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(safAuthority), null)
+        }
+    }
+
+    private fun notifySafDocumentChanged(parentDocumentId: String) {
+        runCatching {
+            context.contentResolver.notifyChange(
+                DocumentsContract.buildChildDocumentsUri(safAuthority, parentDocumentId),
+                null
+            )
+        }
+    }
+
+    private suspend fun syncRcloneConfFile() {
+        val all = remoteDao.getAll()
+        val pairs = all.map { it to decryptConfig(it) }
+        rcloneEngine.writeRcloneConfig(pairs)
+    }
+
+    companion object {
+        fun parseDocumentId(documentId: String): Pair<String, String> {
+            val idx = documentId.indexOf(':')
+            return if (idx == -1) {
+                documentId to ""
+            } else {
+                documentId.substring(0, idx) to documentId.substring(idx + 1).trim('/')
+            }
+        }
+    }
+}
+
+private fun MountedRemoteEntity.toDomain(): MountedRemote {
+    val status = runCatching { VolumeSyncStatus.valueOf(syncStatus) }
+        .getOrDefault(if (isMounted) VolumeSyncStatus.MOUNTED else VolumeSyncStatus.PAUSED)
+    return MountedRemote(
+        id = id,
+        volumeName = volumeName,
+        rcloneSectionName = rcloneSectionName,
+        providerId = providerId,
+        providerDisplayName = providerDisplayName,
+        accountLabel = accountLabel,
+        isMounted = isMounted,
+        syncStatus = status,
+        lastSyncedAt = lastSyncedAt,
+        createdAt = createdAt,
+        usedBytes = usedBytes,
+        totalBytes = totalBytes
+    )
+}
+
+private fun RemoteFileItem.toEntity(parentDocumentId: String): CachedDocumentEntity =
+    CachedDocumentEntity(
+        documentId = documentId,
+        remoteId = remoteId,
+        parentDocumentId = parentDocumentId,
+        relativePath = path,
+        displayName = name,
+        mimeType = mimeType,
+        sizeBytes = sizeBytes,
+        lastModifiedMs = lastModifiedMs,
+        isDirectory = isDirectory
+    )
+
+private fun CachedDocumentEntity.toDomain(): RemoteFileItem =
+    RemoteFileItem(
+        documentId = documentId,
+        remoteId = remoteId,
+        path = relativePath,
+        name = displayName,
+        mimeType = mimeType,
+        sizeBytes = sizeBytes,
+        lastModifiedMs = lastModifiedMs,
+        isDirectory = isDirectory
+    )

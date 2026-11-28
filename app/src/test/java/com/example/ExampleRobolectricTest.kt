@@ -1,0 +1,146 @@
+package com.example
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ProviderInfo
+import android.provider.DocumentsContract
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.RcloneProviderCatalog
+import com.example.saf.RoverDocumentsProvider
+import com.example.share.ShareToPickerActivity
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = RoverApplication::class)
+class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    @Test
+    fun appNameIsRover() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Rover", context.getString(R.string.app_name))
+    }
+
+    @Test
+    fun permissionsGateShownUntilGrantedThenShowsProvidersGrid() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val shadowApp = shadowOf(app)
+        shadowApp.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("grant_permissions_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+
+            shadowApp.grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            scenario.recreate()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun multiAccountMountingEnforcesUniqueNamesAndExposesSafRoots(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val repo = app.repository
+        val driveProvider = RcloneProviderCatalog.findById("drive")!!
+
+        val first = repo.mountNewRemote(
+            provider = driveProvider,
+            volumeName = "Personal Drive",
+            accountLabel = "personal@example.com",
+            configFields = mapOf("token" to "{\"access_token\":\"abc\"}")
+        )
+        assertTrue(first.isSuccess)
+
+        val duplicate = repo.mountNewRemote(
+            provider = driveProvider,
+            volumeName = "personal drive",
+            accountLabel = "other@example.com",
+            configFields = mapOf("token" to "{\"access_token\":\"def\"}")
+        )
+        assertTrue(duplicate.isFailure)
+
+        val second = repo.mountNewRemote(
+            provider = driveProvider,
+            volumeName = "Work Drive",
+            accountLabel = "work@example.com",
+            configFields = mapOf("token" to "{\"access_token\":\"ghi\"}")
+        )
+        assertTrue(second.isSuccess)
+
+        // Verify SAF DocumentsProvider exposes both accounts as distinct roots
+        val providerInfo = ProviderInfo().apply {
+            authority = "${app.packageName}.documents"
+            readPermission = Manifest.permission.MANAGE_DOCUMENTS
+            writePermission = Manifest.permission.MANAGE_DOCUMENTS
+            exported = true
+            grantUriPermissions = true
+        }
+        val controller = Robolectric.buildContentProvider(RoverDocumentsProvider::class.java)
+            .create(providerInfo)
+        val safProvider = controller.get()
+
+        safProvider.queryRoots(null).use { cursor ->
+            assertEquals(2, cursor.count)
+            val titles = mutableListOf<String>()
+            val titleIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Root.COLUMN_TITLE)
+            while (cursor.moveToNext()) {
+                titles.add(cursor.getString(titleIdx))
+            }
+            assertTrue(titles.contains("Personal Drive"))
+            assertTrue(titles.contains("Work Drive"))
+        }
+
+        // Verify creating and querying a document in Personal Drive
+        val rootDocId = "${first.getOrThrow().id}:"
+        val createdDocId = safProvider.createDocument(rootDocId, "text/plain", "notes.txt")
+        assertNotNull(createdDocId)
+        assertFalse(createdDocId.isBlank())
+
+        safProvider.queryChildDocuments(rootDocId, null, null as String?).use { children ->
+            assertEquals(1, children.count)
+            children.moveToFirst()
+            val nameIdx = children.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            assertEquals("notes.txt", children.getString(nameIdx))
+        }
+    }
+
+    @Test
+    fun shareIntentLaunchesStandardSystemCreateDocumentPicker() {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "Hello from another app")
+            putExtra(Intent.EXTRA_SUBJECT, "ClipNote")
+        }
+        val activity = Robolectric.buildActivity(ShareToPickerActivity::class.java, sendIntent)
+            .create()
+            .get()
+
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, startedIntent.action)
+        assertEquals("text/plain", startedIntent.type)
+        assertEquals("ClipNote.txt", startedIntent.getStringExtra(Intent.EXTRA_TITLE))
+    }
+}

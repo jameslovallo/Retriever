@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rover</string>
+    <string name="share_save_action_label">Save in System Picker</string>
+
+    <!-- Permissions Gate -->
+    <string name="permissions_title">Allow Rover to sync</string>
+    <string name="permissions_subtitle">Rover extends Android\'s native file picker with rclone cloud volumes. Grant notification access so active file transfers and background syncs can report progress reliably.</string>
+    <string name="permissions_grant_cta">Grant Permissions</string>
+    <string name="permissions_settings_cta">Open App Settings</string>
+    <string name="permissions_status_granted">Granted</string>
+    <string name="permissions_status_required">Required</string>
+    <string name="permissions_status_active">System Ready</string>
+
+    <!-- Home & Grid -->
+    <string name="home_subtitle">Native File Picker Extension</string>
+    <string name="open_native_picker">Open File Picker</string>
+    <string name="mounted_volumes_title">Mounted Volumes</string>
+    <string name="mounted_volumes_empty_title">No volumes mounted yet</string>
+    <string name="mounted_volumes_empty_desc">Tap any rclone provider below to authenticate an account, give it a unique name, and expose it directly inside Android\'s native file picker.</string>
+    <string name="providers_title">Rclone Storage Providers</string>
+    <string name="search_providers_hint">Search providers, S3, Drive, WebDAV…</string>
+    <string name="add_another_account">Add another account</string>
+
+    <!-- Share / System Picker -->
+    <string name="share_saving_complete">Saved to system picker destination</string>
+    <string name="share_saving_failed">Could not save shared file</string>
+    <string name="share_nothing_to_save">No shareable content found</string>
+    <string name="sync_channel_name">Rover Cloud Transfers</string>
+    <string name="sync_channel_desc">Shows progress when Rover syncs or saves files through the native file picker.</string>
+</resources>
