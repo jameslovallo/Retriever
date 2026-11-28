@@ -91,12 +91,19 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Decode persistent release upload keystore
+      - name: Decode and validate persistent release upload keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/my-upload-key.jks"
-          echo "KEYSTORE_PATH=${{ runner.temp }}/my-upload-key.jks" >> "$GITHUB_ENV"
+          KEYSTORE_FILE="${{ runner.temp }}/my-upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
+            echo "::error::Could not unlock alias 'upload' in RELEASE_KEYSTORE_BASE64 with STORE_PASSWORD. Re-check that STORE_PASSWORD, KEY_PASSWORD, and RELEASE_KEYSTORE_BASE64 match the keystore you generated with -alias upload."
+            exit 1
+          fi
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
       - name: Run unit tests
         run: gradle :app:testDebugUnitTest --no-daemon

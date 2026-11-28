@@ -106,6 +106,50 @@ class RcloneEngine(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    @Volatile
+    private var activeAuthProcess: Process? = null
+
+    fun cancelActiveAuth() {
+        val proc = activeAuthProcess
+        activeAuthProcess = null
+        if (proc != null) {
+            runCatching { proc.destroy() }
+            runCatching { proc.destroyForcibly() }
+        }
+    }
+
+    private fun isLocalPortFree(port: Int): Boolean {
+        return try {
+            java.net.ServerSocket().use { socket ->
+                socket.reuseAddress = true
+                socket.bind(java.net.InetSocketAddress("127.0.0.1", port))
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun releaseStaleOAuthPortIfNeeded(port: Int = 53682) {
+        if (isLocalPortFree(port)) return
+        // If an orphaned rclone authorize webserver from an earlier attempt is still listening,
+        // sending a cancellation callback lets it exit cleanly and free the port.
+        runCatching {
+            val conn = (java.net.URI.create("http://127.0.0.1:$port/?error=access_denied")
+                .toURL().openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 400
+                readTimeout = 400
+            }
+            conn.responseCode
+            conn.disconnect()
+        }
+        val deadline = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < deadline) {
+            if (isLocalPortFree(port)) return
+            Thread.sleep(100)
+        }
+    }
+
     /**
      * Runs `rclone authorize <providerId> --auth-no-open-browser` when the bundled rclone binary
      * is present. Captures the loopback OAuth URL (`http://127.0.0.1:53682/...`) and passes it
@@ -125,7 +169,11 @@ class RcloneEngine(private val context: Context) {
                 )
             )
         }
-        return@withContext runCatching {
+
+        cancelActiveAuth()
+        releaseStaleOAuthPortIfNeeded(53682)
+
+        return@withContext kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
             val args = mutableListOf(
                 bin.absolutePath,
                 "authorize",
@@ -136,39 +184,86 @@ class RcloneEngine(private val context: Context) {
                 args.add(clientId)
                 args.add(clientSecret)
             }
-            val process = ProcessBuilder(args)
-                .redirectErrorStream(true)
-                .apply {
-                    environment()["HOME"] = context.filesDir.absolutePath
-                    environment()["XDG_CACHE_HOME"] = cacheDir.absolutePath
-                }
-                .start()
 
-            val fullOutput = StringBuilder()
-            var urlDispatched = false
-            val urlRegex = Regex("https?://127\\.0\\.0\\.1:\\d+/[^\\s]+")
-            process.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    fullOutput.appendLine(line)
-                    if (!urlDispatched) {
-                        val match = urlRegex.find(line)
-                        if (match != null) {
-                            urlDispatched = true
-                            withContext(Dispatchers.Main) {
-                                onAuthUrlReady(match.value)
+            var process: Process? = null
+            continuation.invokeOnCancellation {
+                runCatching { process?.destroyForcibly() }
+                if (activeAuthProcess === process) {
+                    activeAuthProcess = null
+                }
+            }
+
+            try {
+                process = ProcessBuilder(args)
+                    .redirectErrorStream(true)
+                    .apply {
+                        environment()["HOME"] = context.filesDir.absolutePath
+                        environment()["XDG_CACHE_HOME"] = cacheDir.absolutePath
+                    }
+                    .start()
+                activeAuthProcess = process
+
+                val fullOutput = StringBuilder()
+                var urlDispatched = false
+                val urlRegex = Regex("https?://127\\.0\\.0\\.1:\\d+/[^\\s]+")
+                process.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        if (!continuation.isActive) break
+                        fullOutput.appendLine(line)
+                        if (!urlDispatched) {
+                            val match = urlRegex.find(line)
+                            if (match != null) {
+                                urlDispatched = true
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    onAuthUrlReady(match.value)
+                                }
                             }
                         }
                     }
                 }
+                val exitCode = process.waitFor()
+                val text = fullOutput.toString()
+
+                if (continuation.isActive) {
+                    if (exitCode != 0) {
+                        val friendly = if (text.contains("address already in use", ignoreCase = true)) {
+                            "OAuth callback port 53682 is busy (another rclone process or sign-in is active). Wait a moment and try again, close any other rclone app, or paste an OAuth token JSON below."
+                        } else {
+                            val fatalLine = text.lineSequence()
+                                .lastOrNull { it.contains("Fatal error:", ignoreCase = true) }
+                                ?.substringAfter("Fatal error:", "")
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                            "rclone authorize exited with $exitCode: ${fatalLine ?: text.takeLast(300)}"
+                        }
+                        continuation.resumeWith(Result.success(Result.failure(IllegalStateException(friendly))))
+                    } else {
+                        val delimited = Regex("--->\\s*(\\{[\\s\\S]*?\\})\\s*<---End paste").find(text)?.groupValues?.getOrNull(1)
+                        val fallback = Regex("\\{[\\s\\S]*?\"access_token\"[\\s\\S]*?\\}").find(text)?.value
+                        val token = delimited ?: fallback
+                        if (token != null) {
+                            continuation.resumeWith(Result.success(Result.success(token.trim())))
+                        } else {
+                            continuation.resumeWith(
+                                Result.success(
+                                    Result.failure(
+                                        IllegalStateException("OAuth completed, but no token JSON was returned by rclone.")
+                                    )
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                if (continuation.isActive) {
+                    continuation.resumeWith(Result.success(Result.failure(t)))
+                }
+            } finally {
+                runCatching { process?.destroyForcibly() }
+                if (activeAuthProcess === process) {
+                    activeAuthProcess = null
+                }
             }
-            val exitCode = process.waitFor()
-            val text = fullOutput.toString()
-            if (exitCode != 0) {
-                error("rclone authorize exited with $exitCode: ${text.takeLast(300)}")
-            }
-            val tokenMatch = Regex("\\{[^{}]*\"access_token\"[^{}]*\\}").find(text)
-                ?: error("OAuth completed, but no token JSON was returned by rclone.")
-            tokenMatch.value
         }
     }
 

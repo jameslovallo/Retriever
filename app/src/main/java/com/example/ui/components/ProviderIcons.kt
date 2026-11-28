@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.AddToDrive
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Backup
@@ -9,7 +10,6 @@ import androidx.compose.material.icons.rounded.CloudCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Http
@@ -40,7 +40,7 @@ fun iconForProvider(provider: RcloneProvider): ImageVector {
         "s3", "b2", "azureblob", "azurefiles", "oss", "oracleobjectstorage", "swift", "qingstor" -> Icons.Rounded.Storage
         "storj", "sia" -> Icons.Rounded.Workspaces
         "sftp" -> Icons.Rounded.Terminal
-        "ftp" -> Icons.Rounded.DriveFileMove
+        "ftp" -> Icons.AutoMirrored.Rounded.DriveFileMove
         "webdav", "seafile", "nextcloud" -> Icons.Rounded.Public
         "smb" -> Icons.Rounded.Lan
         "http" -> Icons.Rounded.Http

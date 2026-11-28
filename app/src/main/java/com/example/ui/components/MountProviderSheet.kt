@@ -69,6 +69,7 @@ fun MountProviderSheet(
     onFieldChange: (String, String) -> Unit,
     onTokenJsonChange: (String) -> Unit,
     onStartBrowserOAuth: ((String) -> Unit) -> Unit,
+    onCancelBrowserOAuth: () -> Unit,
     onProceedToNaming: () -> Unit,
     onBackToAuth: () -> Unit,
     onVolumeNameChange: (String) -> Unit,
@@ -279,6 +280,15 @@ fun MountProviderSheet(
                             Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
                             Spacer(Modifier.size(8.dp))
                             Text("Sign in with ${provider.displayName}")
+                        }
+                    }
+
+                    if (state.isAuthorizingBrowser) {
+                        TextButton(
+                            onClick = onCancelBrowserOAuth,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Text("Cancel Browser Sign-In")
                         }
                     }
 

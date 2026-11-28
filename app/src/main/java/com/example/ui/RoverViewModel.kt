@@ -150,7 +150,14 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeProviderAuth() {
         oauthJob?.cancel()
+        repository.rcloneEngine.cancelActiveAuth()
         _authFlow.value = AuthFlowState()
+    }
+
+    fun cancelBrowserOAuth() {
+        oauthJob?.cancel()
+        repository.rcloneEngine.cancelActiveAuth()
+        _authFlow.update { it.copy(isAuthorizingBrowser = false) }
     }
 
     fun updateFieldValue(key: String, value: String) {
@@ -377,5 +384,11 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             idx++
         }
         return "$base $idx"
+    }
+
+    override fun onCleared() {
+        oauthJob?.cancel()
+        repository.rcloneEngine.cancelActiveAuth()
+        super.onCleared()
     }
 }

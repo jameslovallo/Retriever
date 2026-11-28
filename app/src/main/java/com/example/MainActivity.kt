@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
                             onAuthFieldChange = viewModel::updateFieldValue,
                             onAuthTokenJsonChange = viewModel::updateOAuthTokenJson,
                             onStartBrowserOAuth = viewModel::startBrowserOAuth,
+                            onCancelBrowserOAuth = viewModel::cancelBrowserOAuth,
                             onProceedToNaming = viewModel::proceedToNamingStep,
                             onBackToAuth = viewModel::backToAuthStep,
                             onVolumeNameChange = viewModel::updateVolumeName,
