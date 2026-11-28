@@ -145,4 +145,20 @@ class ExampleRobolectricTest {
         assertEquals("text/plain", startedIntent.type)
         assertEquals("ClipNote.txt", startedIntent.getStringExtra(Intent.EXTRA_TITLE))
     }
+
+    @Test
+    fun rcloneAuthUrlExtractorSkipsRedirectNoticeAndCapturesAuthEndpoint() {
+        val redirectNotice =
+            "2026/11/28 16:03:40 NOTICE: Make sure your Redirect URL is set to \"http://127.0.0.1:53682/\" in your custom config."
+        val authLinkLine =
+            "2026/11/28 16:03:40 NOTICE: If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth?state=abc_123-XYZ"
+
+        org.junit.Assert.assertNull(
+            com.example.rclone.RcloneEngine.extractAuthorizeLaunchUrl(redirectNotice)
+        )
+        assertEquals(
+            "http://127.0.0.1:53682/auth?state=abc_123-XYZ",
+            com.example.rclone.RcloneEngine.extractAuthorizeLaunchUrl(authLinkLine)
+        )
+    }
 }

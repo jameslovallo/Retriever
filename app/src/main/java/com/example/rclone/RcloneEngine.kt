@@ -205,17 +205,16 @@ class RcloneEngine(private val context: Context) {
 
                 val fullOutput = StringBuilder()
                 var urlDispatched = false
-                val urlRegex = Regex("https?://127\\.0\\.0\\.1:\\d+/[^\\s]+")
                 process.inputStream.bufferedReader().useLines { lines ->
                     for (line in lines) {
                         if (!continuation.isActive) break
                         fullOutput.appendLine(line)
                         if (!urlDispatched) {
-                            val match = urlRegex.find(line)
-                            if (match != null) {
+                            val authUrl = extractAuthorizeLaunchUrl(line)
+                            if (authUrl != null) {
                                 urlDispatched = true
                                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                    onAuthUrlReady(match.value)
+                                    onAuthUrlReady(authUrl)
                                 }
                             }
                         }
@@ -801,6 +800,21 @@ class RcloneEngine(private val context: Context) {
                 .trim('_')
                 .ifBlank { "remote" }
             return "${slug}_${remoteId.take(6)}"
+        }
+
+        internal fun extractAuthorizeLaunchUrl(line: String): String? {
+            // Skip informational lines like:
+            // NOTICE: Make sure your Redirect URL is set to "http://127.0.0.1:53682/" in your custom config.
+            val authRegex = Regex("https?://(?:127\\.0\\.0\\.1|localhost):\\d+/auth(?:\\?[^\\s\"'<>]+)?(?=[\\s\"'<>]|$)")
+            authRegex.find(line)?.value?.let { return it }
+
+            if (line.contains("following link", ignoreCase = true) ||
+                line.contains("go to the following", ignoreCase = true)
+            ) {
+                val genericRegex = Regex("https?://[^\\s\"'<>]+")
+                genericRegex.find(line)?.value?.let { return it }
+            }
+            return null
         }
     }
 }

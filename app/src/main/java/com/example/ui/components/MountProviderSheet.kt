@@ -258,6 +258,14 @@ fun MountProviderSheet(
                             onStartBrowserOAuth { url ->
                                 runCatching {
                                     CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
+                                }.onFailure {
+                                    runCatching {
+                                        val fallback = android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            Uri.parse(url)
+                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(fallback)
+                                    }
                                 }
                             }
                         },
