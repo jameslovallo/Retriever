@@ -161,4 +161,49 @@ class ExampleRobolectricTest {
             com.example.rclone.RcloneEngine.extractAuthorizeLaunchUrl(authLinkLine)
         )
     }
+
+    @Test
+    fun localTunnelProxyRelaysConnectTraffic() {
+        val echoServer = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val echoThread = Thread {
+            echoServer.accept().use { sock ->
+                val buf = ByteArray(64)
+                val n = sock.getInputStream().read(buf)
+                if (n > 0) {
+                    sock.getOutputStream().write(buf, 0, n)
+                    sock.getOutputStream().flush()
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val proxy = com.example.rclone.LocalTunnelProxy()
+        try {
+            val proxyPort = proxy.ensureStarted()
+            java.net.Socket("127.0.0.1", proxyPort).use { client ->
+                client.soTimeout = 5_000
+                val out = client.getOutputStream()
+                val input = client.getInputStream()
+                val req = "CONNECT 127.0.0.1:${echoServer.localPort} HTTP/1.1\r\nHost: 127.0.0.1:${echoServer.localPort}\r\n\r\n"
+                out.write(req.toByteArray(Charsets.US_ASCII))
+                out.flush()
+
+                val statusBuf = ByteArray(128)
+                val statusLen = input.read(statusBuf)
+                val statusStr = String(statusBuf, 0, statusLen, Charsets.US_ASCII)
+                assertTrue(statusStr.startsWith("HTTP/1.1 200"))
+
+                val payload = "box-oauth-payload".toByteArray(Charsets.UTF_8)
+                out.write(payload)
+                out.flush()
+
+                val replyBuf = ByteArray(64)
+                val replyLen = input.read(replyBuf)
+                assertEquals("box-oauth-payload", String(replyBuf, 0, replyLen, Charsets.UTF_8))
+            }
+        } finally {
+            proxy.stop()
+            runCatching { echoServer.close() }
+            echoThread.join(1000)
+        }
+    }
 }

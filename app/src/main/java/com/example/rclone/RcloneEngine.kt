@@ -33,11 +33,21 @@ data class RcloneRuntimeInfo(
 
 class RcloneEngine(private val context: Context) {
 
+    private val localTunnelProxy = LocalTunnelProxy()
+
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    private fun configureProcessEnv(env: MutableMap<String, String>) {
+        env["HOME"] = context.filesDir.absolutePath
+        env["XDG_CACHE_HOME"] = cacheDir.absolutePath
+        runCatching {
+            env.putAll(localTunnelProxy.proxyEnv())
+        }
+    }
 
     private val configFile: File
         get() = File(context.filesDir, "rclone.conf")
@@ -197,8 +207,7 @@ class RcloneEngine(private val context: Context) {
                 process = ProcessBuilder(args)
                     .redirectErrorStream(true)
                     .apply {
-                        environment()["HOME"] = context.filesDir.absolutePath
-                        environment()["XDG_CACHE_HOME"] = cacheDir.absolutePath
+                        configureProcessEnv(environment())
                     }
                     .start()
                 activeAuthProcess = process
@@ -581,8 +590,7 @@ class RcloneEngine(private val context: Context) {
             val process = ProcessBuilder(fullArgs)
                 .redirectErrorStream(false)
                 .apply {
-                    environment()["HOME"] = context.filesDir.absolutePath
-                    environment()["XDG_CACHE_HOME"] = cacheDir.absolutePath
+                    configureProcessEnv(environment())
                 }
                 .start()
             val stdout = process.inputStream.bufferedReader().readText()
@@ -606,8 +614,7 @@ class RcloneEngine(private val context: Context) {
             val process = ProcessBuilder(fullArgs)
                 .redirectErrorStream(true)
                 .apply {
-                    environment()["HOME"] = context.filesDir.absolutePath
-                    environment()["XDG_CACHE_HOME"] = cacheDir.absolutePath
+                    configureProcessEnv(environment())
                 }
                 .start()
             process.inputStream.bufferedReader().readText()
