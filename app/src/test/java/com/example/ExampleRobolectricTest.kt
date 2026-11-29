@@ -133,7 +133,19 @@ class ExampleRobolectricTest {
             assertEquals(1, children.count)
             children.moveToFirst()
             val nameIdx = children.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val flagsIdx = children.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_FLAGS)
             assertEquals("notes.txt", children.getString(nameIdx))
+            val flags = children.getInt(flagsIdx)
+            assertTrue(flags and DocumentsContract.Document.FLAG_SUPPORTS_COPY != 0)
+            assertTrue(flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0)
+        }
+
+        // Verify copying notes.txt to the second mounted account ("Work Drive")
+        val workRootDocId = "${second.getOrThrow().id}:"
+        val copiedDocId = safProvider.copyDocument(createdDocId, workRootDocId)
+        assertNotNull(copiedDocId)
+        safProvider.queryChildDocuments(workRootDocId, null, null as String?).use { workChildren ->
+            assertEquals(1, workChildren.count)
         }
     }
 
@@ -234,5 +246,33 @@ class ExampleRobolectricTest {
         assertNotNull(resolved)
         assertEquals("com.google.android.documentsui", resolved!!.packageName)
         assertEquals("com.android.documentsui.files.FilesActivity", resolved.activityClassName)
+    }
+
+    @Test
+    fun safArchiveToolsCompressesMultiplePickedFilesToZip(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val srcDir = java.io.File(app.cacheDir, "zip_test_src").apply { mkdirs() }
+        val fileA = java.io.File(srcDir, "alpha.txt").apply { writeText("hello alpha") }
+        val fileB = java.io.File(srcDir, "beta.txt").apply { writeText("hello beta") }
+        val outZip = java.io.File(srcDir, "bundle.zip")
+
+        val result = com.example.saf.SafArchiveTools.createZipFromUris(
+            context = app,
+            sourceUris = listOf(android.net.Uri.fromFile(fileA), android.net.Uri.fromFile(fileB)),
+            destinationZipUri = android.net.Uri.fromFile(outZip)
+        )
+        assertTrue(result.isSuccess)
+        assertEquals(2, result.getOrNull())
+        assertTrue(outZip.exists() && outZip.length() > 0L)
+
+        val entryNames = mutableListOf<String>()
+        java.util.zip.ZipInputStream(outZip.inputStream()).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                entryNames.add(e.name)
+                e = zis.nextEntry
+            }
+        }
+        assertEquals(listOf("alpha.txt", "beta.txt"), entryNames)
     }
 }

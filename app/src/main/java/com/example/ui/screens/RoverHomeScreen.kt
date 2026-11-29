@@ -95,6 +95,8 @@ fun RoverHomeScreen(
     onProviderClick: (RcloneProvider) -> Unit,
     onVolumeClick: (MountedRemote) -> Unit,
     onOpenNativePicker: () -> Unit,
+    onCompressToZip: () -> Unit,
+    onExtractZip: () -> Unit,
     onAutoOpenFilesChanged: (Boolean) -> Unit,
     onDismissAuthSheet: () -> Unit,
     onAuthFieldChange: (String, String) -> Unit,
@@ -246,6 +248,7 @@ fun RoverHomeScreen(
                         mountedRemotes = uiState.mountedRemotes,
                         systemTarget = systemTarget,
                         autoOpenFilesOnLaunch = uiState.autoOpenFilesOnLaunch ?: true,
+                        isArchiveBusy = uiState.isArchiveBusy,
                         onAutoOpenFilesChanged = onAutoOpenFilesChanged,
                         onOpenSystemFiles = {
                             SystemFileManagerLauncher.launchSystemFileManager(
@@ -265,6 +268,8 @@ fun RoverHomeScreen(
                             }
                         },
                         onOpenNativePicker = onOpenNativePicker,
+                        onCompressToZip = onCompressToZip,
+                        onExtractZip = onExtractZip,
                         onGoToRemotesTab = {
                             scope.launch { pagerState.animateScrollToPage(1) }
                         }

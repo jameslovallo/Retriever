@@ -402,7 +402,9 @@ class RcloneEngine(private val context: Context) {
 
         val localSource = File(getLocalMountDir(remote.id), cleanRel)
         if (localSource.exists() && localSource.isFile) {
-            localSource.copyTo(destFile, overwrite = true)
+            if (localSource.absolutePath != destFile.absolutePath) {
+                localSource.copyTo(destFile, overwrite = true)
+            }
             return true
         }
         return false

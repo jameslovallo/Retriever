@@ -322,6 +322,103 @@ class RemoteRepository(
         return newDocId
     }
 
+    fun copySafDocumentSync(sourceDocumentId: String, targetParentDocumentId: String): String? {
+        val (srcRemoteId, srcRel) = parseDocumentId(sourceDocumentId)
+        val (dstRemoteId, dstParentRel) = parseDocumentId(targetParentDocumentId)
+        if (srcRel.isEmpty()) return null
+        val srcEntity = remoteDao.getByIdSync(srcRemoteId) ?: return null
+        val dstEntity = remoteDao.getByIdSync(dstRemoteId) ?: return null
+        val srcConfig = decryptConfig(srcEntity)
+        val dstConfig = decryptConfig(dstEntity)
+
+        val existing = getSafDocumentSync(sourceDocumentId) ?: return null
+        val targetRel = if (dstParentRel.isEmpty()) existing.name else "$dstParentRel/${existing.name}"
+        val targetDocId = "$dstRemoteId:$targetRel"
+
+        if (existing.isDirectory) {
+            if (!rcloneEngine.createDirectorySync(dstEntity, dstConfig, targetRel)) return null
+            docDao.upsertSync(
+                CachedDocumentEntity(
+                    documentId = targetDocId,
+                    remoteId = dstRemoteId,
+                    parentDocumentId = targetParentDocumentId,
+                    relativePath = targetRel,
+                    displayName = existing.name,
+                    mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
+                    sizeBytes = 0L,
+                    lastModifiedMs = System.currentTimeMillis(),
+                    isDirectory = true
+                )
+            )
+            val children = listSafChildrenSync(sourceDocumentId)
+            for (child in children) {
+                copySafDocumentSync(child.documentId, targetDocId)
+            }
+        } else {
+            val localSrc = prepareLocalReadFileSync(sourceDocumentId) ?: return null
+            val stagingDst = prepareLocalWriteFileSync(targetDocId) ?: return null
+            if (localSrc.absolutePath != stagingDst.absolutePath) {
+                localSrc.copyTo(stagingDst, overwrite = true)
+            }
+            if (!rcloneEngine.uploadFileSync(dstEntity, dstConfig, targetRel, stagingDst)) return null
+            docDao.upsertSync(
+                CachedDocumentEntity(
+                    documentId = targetDocId,
+                    remoteId = dstRemoteId,
+                    parentDocumentId = targetParentDocumentId,
+                    relativePath = targetRel,
+                    displayName = existing.name,
+                    mimeType = existing.mimeType,
+                    sizeBytes = stagingDst.length(),
+                    lastModifiedMs = System.currentTimeMillis(),
+                    isDirectory = false
+                )
+            )
+        }
+        notifySafDocumentChanged(targetParentDocumentId)
+        return targetDocId
+    }
+
+    fun moveSafDocumentSync(
+        sourceDocumentId: String,
+        sourceParentDocumentId: String,
+        targetParentDocumentId: String
+    ): String? {
+        val (srcRemoteId, srcRel) = parseDocumentId(sourceDocumentId)
+        val (dstRemoteId, dstParentRel) = parseDocumentId(targetParentDocumentId)
+        if (srcRel.isEmpty()) return null
+
+        if (srcRemoteId == dstRemoteId) {
+            val entity = remoteDao.getByIdSync(srcRemoteId) ?: return null
+            val config = decryptConfig(entity)
+            val name = srcRel.substringAfterLast('/')
+            val newRel = if (dstParentRel.isEmpty()) name else "$dstParentRel/$name"
+            val newDocId = "$srcRemoteId:$newRel"
+            if (!rcloneEngine.renameItemSync(entity, config, srcRel, newRel)) return null
+
+            val oldEntity = docDao.getByIdSync(sourceDocumentId)
+            docDao.deleteSubtreeSync(sourceDocumentId)
+            if (oldEntity != null) {
+                docDao.upsertSync(
+                    oldEntity.copy(
+                        documentId = newDocId,
+                        parentDocumentId = targetParentDocumentId,
+                        relativePath = newRel,
+                        lastModifiedMs = System.currentTimeMillis()
+                    )
+                )
+            }
+            notifySafDocumentChanged(sourceParentDocumentId)
+            notifySafDocumentChanged(targetParentDocumentId)
+            return newDocId
+        }
+
+        val copiedId = copySafDocumentSync(sourceDocumentId, targetParentDocumentId) ?: return null
+        deleteSafDocumentSync(sourceDocumentId)
+        notifySafDocumentChanged(sourceParentDocumentId)
+        return copiedId
+    }
+
     fun notifySafRootsChanged() {
         runCatching {
             context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(safAuthority), null)

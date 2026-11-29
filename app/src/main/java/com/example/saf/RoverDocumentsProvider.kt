@@ -49,6 +49,7 @@ class RoverDocumentsProvider : DocumentsProvider() {
                         Root.FLAG_SUPPORTS_IS_CHILD
                 )
                 add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
+                add(Root.COLUMN_MIME_TYPES, "*/*")
                 if (remote.totalBytes != null && remote.usedBytes != null) {
                     add(Root.COLUMN_AVAILABLE_BYTES, (remote.totalBytes - remote.usedBytes).coerceAtLeast(0L))
                     add(Root.COLUMN_CAPACITY_BYTES, remote.totalBytes)
@@ -136,6 +137,26 @@ class RoverDocumentsProvider : DocumentsProvider() {
             ?: throw FileNotFoundException("Could not rename $documentId")
     }
 
+    override fun copyDocument(sourceDocumentId: String, targetParentDocumentId: String): String {
+        return repository.copySafDocumentSync(sourceDocumentId, targetParentDocumentId)
+            ?: throw FileNotFoundException("Could not copy $sourceDocumentId to $targetParentDocumentId")
+    }
+
+    override fun moveDocument(
+        sourceDocumentId: String,
+        sourceParentDocumentId: String,
+        targetParentDocumentId: String
+    ): String {
+        return repository.moveSafDocumentSync(sourceDocumentId, sourceParentDocumentId, targetParentDocumentId)
+            ?: throw FileNotFoundException("Could not move $sourceDocumentId to $targetParentDocumentId")
+    }
+
+    override fun removeDocument(documentId: String, parentDocumentId: String) {
+        if (!repository.deleteSafDocumentSync(documentId)) {
+            throw FileNotFoundException("Could not remove $documentId")
+        }
+    }
+
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
         val (parentRemote, parentPath) = RemoteRepository.parseDocumentId(parentDocumentId)
         val (childRemote, childPath) = RemoteRepository.parseDocumentId(documentId)
@@ -152,7 +173,12 @@ class RoverDocumentsProvider : DocumentsProvider() {
             flags = flags or Document.FLAG_SUPPORTS_WRITE
         }
         if (item.path.isNotEmpty()) {
-            flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME
+            flags = flags or
+                Document.FLAG_SUPPORTS_DELETE or
+                Document.FLAG_SUPPORTS_RENAME or
+                Document.FLAG_SUPPORTS_COPY or
+                Document.FLAG_SUPPORTS_MOVE or
+                Document.FLAG_SUPPORTS_REMOVE
         }
         cursor.newRow().apply {
             add(Document.COLUMN_DOCUMENT_ID, item.documentId)

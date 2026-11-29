@@ -104,11 +104,35 @@ object SystemFileManagerLauncher {
         return null
     }
 
-    fun createOpenPickerIntent(): Intent {
+    fun createOpenPickerIntent(allowMultiple: Boolean = true): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+            type = "*/*"
+        }
+    }
+
+    fun createSaveZipIntent(defaultName: String = "archive.zip"): Intent {
+        return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, defaultName)
+        }
+    }
+
+    fun createPickArchiveIntent(): Intent {
         return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+            )
         }
+    }
+
+    fun createPickExtractFolderIntent(): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
     }
 
     fun launchSystemFileManager(

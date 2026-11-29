@@ -22,17 +22,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Launch
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -58,10 +63,13 @@ fun FilesTabContent(
     mountedRemotes: List<MountedRemote>,
     systemTarget: SystemFileManagerTarget?,
     autoOpenFilesOnLaunch: Boolean,
+    isArchiveBusy: Boolean,
     onAutoOpenFilesChanged: (Boolean) -> Unit,
     onOpenSystemFiles: () -> Unit,
     onOpenRemoteInFiles: (MountedRemote) -> Unit,
     onOpenNativePicker: () -> Unit,
+    onCompressToZip: () -> Unit,
+    onExtractZip: () -> Unit,
     onGoToRemotesTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -216,6 +224,94 @@ fun FilesTabContent(
                                     modifier = Modifier.testTag("auto_open_files_switch")
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Native Picker Batch & Archive Actions
+        item {
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderZip,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Native Multi-Select & Archives",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Create or extract ZIP archives across local folders and mounted remotes using Android's standard system dialogs.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isArchiveBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCompressToZip,
+                            enabled = !isArchiveBusy,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("compress_files_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Archive,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text("Compress ZIP")
+                        }
+                        OutlinedButton(
+                            onClick = onExtractZip,
+                            enabled = !isArchiveBusy,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("extract_archive_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Unarchive,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text("Extract ZIP")
                         }
                     }
                 }

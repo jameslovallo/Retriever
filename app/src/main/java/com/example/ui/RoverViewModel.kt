@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.RoverApplication
@@ -12,6 +13,7 @@ import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
 import com.example.model.RcloneProviderCatalog
 import com.example.rclone.RcloneRuntimeInfo
+import com.example.saf.SafArchiveTools
 import com.example.saf.SystemFileManagerLauncher
 import com.example.sync.RoverSyncService
 import kotlinx.coroutines.Job
@@ -47,7 +49,8 @@ data class RoverUiState(
     val authFlow: AuthFlowState = AuthFlowState(),
     val managingVolume: MountedRemote? = null,
     val statusMessage: String? = null,
-    val autoOpenFilesOnLaunch: Boolean? = null
+    val autoOpenFilesOnLaunch: Boolean? = null,
+    val isArchiveBusy: Boolean = false
 )
 
 class RoverViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,6 +65,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _authFlow = MutableStateFlow(AuthFlowState())
     private val _managingVolumeId = MutableStateFlow<String?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
+    private val _isArchiveBusy = MutableStateFlow(false)
 
     private var oauthJob: Job? = null
 
@@ -74,7 +78,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         _authFlow,
         _managingVolumeId,
         _statusMessage,
-        preferences.autoOpenFilesOnLaunch
+        preferences.autoOpenFilesOnLaunch,
+        _isArchiveBusy
     ) { values ->
         val query = values[0] as String
         val category = values[1] as ProviderCategory?
@@ -87,6 +92,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val managingId = values[6] as String?
         val msg = values[7] as String?
         val autoOpen = values[8] as Boolean
+        val archiveBusy = values[9] as Boolean
 
         val filtered = all.filter { provider ->
             val matchesCat = category == null || provider.category == category
@@ -106,7 +112,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             authFlow = auth,
             managingVolume = remotes.firstOrNull { it.id == managingId },
             statusMessage = msg,
-            autoOpenFilesOnLaunch = autoOpen
+            autoOpenFilesOnLaunch = autoOpen,
+            isArchiveBusy = archiveBusy
         )
     }.stateIn(
         scope = viewModelScope,
@@ -143,6 +150,32 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoOpenFilesOnLaunch(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setAutoOpenFilesOnLaunch(enabled)
+        }
+    }
+
+    fun compressToZip(sources: List<Uri>, destinationZipUri: Uri) {
+        if (_isArchiveBusy.value) return
+        viewModelScope.launch {
+            _isArchiveBusy.value = true
+            val res = SafArchiveTools.createZipFromUris(getApplication(), sources, destinationZipUri)
+            _isArchiveBusy.value = false
+            _statusMessage.value = res.fold(
+                onSuccess = { count -> "Compressed $count file(s) into ZIP archive" },
+                onFailure = { err -> err.message ?: "Could not create ZIP archive" }
+            )
+        }
+    }
+
+    fun extractZipToTree(sourceZipUri: Uri, targetTreeUri: Uri) {
+        if (_isArchiveBusy.value) return
+        viewModelScope.launch {
+            _isArchiveBusy.value = true
+            val res = SafArchiveTools.extractZipToTree(getApplication(), sourceZipUri, targetTreeUri)
+            _isArchiveBusy.value = false
+            _statusMessage.value = res.fold(
+                onSuccess = { count -> "Extracted $count file(s) to selected folder" },
+                onFailure = { err -> err.message ?: "Could not extract ZIP archive" }
+            )
         }
     }
 

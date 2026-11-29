@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -22,6 +23,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.saf.SafArchiveTools
+import com.example.saf.SystemFileManagerLauncher
 import com.example.ui.RoverViewModel
 import com.example.ui.screens.PermissionsGateScreen
 import com.example.ui.screens.RoverHomeScreen
@@ -71,13 +74,56 @@ class MainActivity : ComponentActivity() {
                 val nativePickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.StartActivityForResult()
                 ) { result ->
-                    val pickedUri = result.data?.data
-                    if (pickedUri != null) {
-                        Toast.makeText(
-                            context,
-                            "Selected via native picker: ${pickedUri.lastPathSegment ?: pickedUri}",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                    val picked = SafArchiveTools.extractPickedUris(result.data)
+                    if (picked.isNotEmpty()) {
+                        val msg = if (picked.size == 1) {
+                            "Selected via native picker: ${picked.first().lastPathSegment ?: picked.first()}"
+                        } else {
+                            "Selected ${picked.size} files via native picker"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                var pendingZipSources by remember { mutableStateOf<List<Uri>>(emptyList()) }
+                val compressSaveZipLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val destUri = result.data?.data
+                    val sources = pendingZipSources
+                    pendingZipSources = emptyList()
+                    if (destUri != null && sources.isNotEmpty()) {
+                        viewModel.compressToZip(sources, destUri)
+                    }
+                }
+                val compressPickSourcesLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val picked = SafArchiveTools.extractPickedUris(result.data)
+                    if (picked.isNotEmpty()) {
+                        pendingZipSources = picked
+                        compressSaveZipLauncher.launch(SystemFileManagerLauncher.createSaveZipIntent())
+                    }
+                }
+
+                var pendingExtractZip by remember { mutableStateOf<Uri?>(null) }
+                val extractPickFolderLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val treeUri = result.data?.data
+                    val zipUri = pendingExtractZip
+                    pendingExtractZip = null
+                    if (zipUri != null && treeUri != null) {
+                        viewModel.extractZipToTree(zipUri, treeUri)
+                    }
+                }
+                val extractPickZipLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val zipUri = result.data?.data
+                    if (zipUri != null) {
+                        pendingExtractZip = zipUri
+                        extractPickFolderLauncher.launch(SystemFileManagerLauncher.createPickExtractFolderIntent())
                     }
                 }
 
@@ -106,6 +152,12 @@ class MainActivity : ComponentActivity() {
                             onVolumeClick = viewModel::openVolumeManage,
                             onOpenNativePicker = {
                                 nativePickerLauncher.launch(viewModel.createOpenPickerIntent())
+                            },
+                            onCompressToZip = {
+                                compressPickSourcesLauncher.launch(SystemFileManagerLauncher.createOpenPickerIntent(allowMultiple = true))
+                            },
+                            onExtractZip = {
+                                extractPickZipLauncher.launch(SystemFileManagerLauncher.createPickArchiveIntent())
                             },
                             onAutoOpenFilesChanged = viewModel::setAutoOpenFilesOnLaunch,
                             onDismissAuthSheet = viewModel::closeProviderAuth,
