@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -37,18 +39,22 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -56,10 +62,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,29 +80,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.files.SafDriveBridge
 import com.example.files.ThumbnailManager
 import com.example.model.BrowserEntry
 import com.example.model.BrowserLocation
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
+import com.example.model.GoogleDriveSafStatus
 import com.example.model.MountedRemote
+import com.example.model.PinnedFavorite
 import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
+import com.example.model.RcloneProviderCatalog
 import com.example.model.RenameToken
 import com.example.model.ShortcutType
+import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.ui.RoverUiState
 import com.example.ui.components.MountProviderSheet
 import com.example.ui.components.VolumeManageSheet
 import com.example.ui.components.iconForProvider
 import kotlinx.coroutines.launch
+import java.util.Locale
+
+private sealed interface ActiveRemoteCard {
+    val sortName: String
+
+    data class Rclone(val volume: MountedRemote) : ActiveRemoteCard {
+        override val sortName: String = volume.volumeName
+    }
+
+    data class DriveSaf(val status: GoogleDriveSafStatus) : ActiveRemoteCard {
+        override val sortName: String = status.label
+    }
+}
 
 @Composable
 fun RoverHomeScreen(
     uiState: RoverUiState,
     thumbnailManager: ThumbnailManager,
-    onOpenHome: () -> Unit,
     onOpenCategory: (ShortcutType) -> Unit,
+    onOpenPinnedFavorite: (PinnedFavorite) -> Unit,
     onOpenStorage: (StorageVolumeInfo) -> Unit,
     onOpenEntry: (BrowserEntry) -> Unit,
     onNavigateUp: () -> Boolean,
@@ -100,6 +128,9 @@ fun RoverHomeScreen(
     onSelectSortField: (FileSortField) -> Unit,
     onToggleSortDirection: () -> Unit,
     onUpdateShortcuts: (List<ShortcutType>) -> Unit,
+    onRemovePinnedFavorite: (String) -> Unit,
+    onToggleLocationFavorite: () -> Unit,
+    onToggleEntryFavorite: (BrowserEntry) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSetSelection: (Set<String>) -> Unit,
     onSelectAll: () -> Unit,
@@ -115,6 +146,8 @@ fun RoverHomeScreen(
     onOpenSingleFile: (BrowserEntry, (Intent) -> Unit) -> Unit,
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onBrowseRemoteVolume: (MountedRemote) -> Unit,
+    onRequestLinkGoogleDriveSaf: (String?) -> Unit,
+    onUnlinkGoogleDriveSaf: () -> Unit,
     onSearchChange: (String) -> Unit,
     onCategorySelect: (ProviderCategory?) -> Unit,
     onProviderClick: (RcloneProvider) -> Unit,
@@ -143,6 +176,7 @@ fun RoverHomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
+    var showGoogleDriveSafSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
@@ -158,6 +192,15 @@ fun RoverHomeScreen(
 
     val countsByProvider = remember(uiState.mountedRemotes) {
         uiState.mountedRemotes.groupingBy { it.providerId.lowercase() }.eachCount()
+    }
+
+    fun handleStorageSelect(storage: StorageVolumeInfo) {
+        if (storage.kind == StorageKind.SAF_TREE && !storage.isLinkedSaf) {
+            showGoogleDriveSafSheet = true
+        } else {
+            onOpenStorage(storage)
+            scope.launch { pagerState.animateScrollToPage(0) }
+        }
     }
 
     Scaffold(
@@ -189,23 +232,14 @@ fun RoverHomeScreen(
                     selected = pagerState.currentPage == 1,
                     onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
                     icon = {
-                        val activeCount = uiState.mountedRemotes.size
-                        BadgedBox(
-                            badge = {
-                                if (activeCount > 0) {
-                                    Badge { Text("$activeCount") }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (pagerState.currentPage == 1) {
-                                    Icons.Rounded.CloudQueue
-                                } else {
-                                    Icons.Outlined.CloudQueue
-                                },
-                                contentDescription = null
-                            )
-                        }
+                        Icon(
+                            imageVector = if (pagerState.currentPage == 1) {
+                                Icons.Rounded.CloudQueue
+                            } else {
+                                Icons.Outlined.CloudQueue
+                            },
+                            contentDescription = null
+                        )
                     },
                     label = { Text(stringResource(R.string.tab_remotes_label)) },
                     alwaysShowLabel = true,
@@ -224,15 +258,18 @@ fun RoverHomeScreen(
                 0 -> FilesBrowserScreen(
                     state = uiState.browser,
                     thumbnailManager = thumbnailManager,
-                    onOpenHome = onOpenHome,
                     onOpenCategory = onOpenCategory,
-                    onOpenStorage = onOpenStorage,
+                    onOpenPinnedFavorite = onOpenPinnedFavorite,
+                    onOpenStorage = ::handleStorageSelect,
                     onOpenEntry = onOpenEntry,
                     onNavigateUp = onNavigateUp,
                     onSelectViewMode = onSelectViewMode,
                     onSelectSortField = onSelectSortField,
                     onToggleSortDirection = onToggleSortDirection,
                     onUpdateShortcuts = onUpdateShortcuts,
+                    onRemovePinnedFavorite = onRemovePinnedFavorite,
+                    onToggleLocationFavorite = onToggleLocationFavorite,
+                    onToggleEntryFavorite = onToggleEntryFavorite,
                     onToggleSelection = onToggleSelection,
                     onSetSelection = onSetSelection,
                     onSelectAll = onSelectAll,
@@ -263,10 +300,40 @@ fun RoverHomeScreen(
                     onSearchChange = onSearchChange,
                     onCategorySelect = onCategorySelect,
                     onProviderClick = onProviderClick,
-                    onVolumeClick = onVolumeClick
+                    onVolumeClick = onVolumeClick,
+                    onDriveSafClick = { showGoogleDriveSafSheet = true }
                 )
             }
         }
+    }
+
+    if (showGoogleDriveSafSheet) {
+        GoogleDriveSafSheet(
+            status = uiState.googleDriveSaf,
+            onBrowseLinked = {
+                showGoogleDriveSafSheet = false
+                val driveStorage = uiState.browser.storages.firstOrNull {
+                    it.id == SafDriveBridge.DRIVE_SAF_STORAGE_ID
+                }
+                if (driveStorage != null && driveStorage.isLinkedSaf) {
+                    onOpenStorage(driveStorage)
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                }
+            },
+            onLinkFolder = {
+                showGoogleDriveSafSheet = false
+                onRequestLinkGoogleDriveSaf(uiState.googleDriveSaf.authority)
+            },
+            onUnlink = {
+                showGoogleDriveSafSheet = false
+                onUnlinkGoogleDriveSaf()
+            },
+            onUseRcloneDrive = {
+                showGoogleDriveSafSheet = false
+                RcloneProviderCatalog.findById("drive")?.let(onProviderClick)
+            },
+            onDismiss = { showGoogleDriveSafSheet = false }
+        )
     }
 
     if (uiState.authFlow.provider != null) {
@@ -319,8 +386,18 @@ private fun RemotesTabContent(
     onSearchChange: (String) -> Unit,
     onCategorySelect: (ProviderCategory?) -> Unit,
     onProviderClick: (RcloneProvider) -> Unit,
-    onVolumeClick: (MountedRemote) -> Unit
+    onVolumeClick: (MountedRemote) -> Unit,
+    onDriveSafClick: () -> Unit
 ) {
+    val activeCards = remember(uiState.mountedRemotes, uiState.googleDriveSaf) {
+        buildList {
+            uiState.mountedRemotes.forEach { add(ActiveRemoteCard.Rclone(it)) }
+            if (uiState.googleDriveSaf.isAvailable) {
+                add(ActiveRemoteCard.DriveSaf(uiState.googleDriveSaf))
+            }
+        }.sortedBy { it.sortName.lowercase(Locale.US) }
+    }
+
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 156.dp),
         modifier = Modifier
@@ -332,8 +409,9 @@ private fun RemotesTabContent(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             MountedVolumesSection(
-                volumes = uiState.mountedRemotes,
-                onVolumeClick = onVolumeClick
+                items = activeCards,
+                onVolumeClick = onVolumeClick,
+                onDriveSafClick = onDriveSafClick
             )
         }
 
@@ -410,8 +488,9 @@ private fun RemotesTabContent(
 
 @Composable
 private fun MountedVolumesSection(
-    volumes: List<MountedRemote>,
-    onVolumeClick: (MountedRemote) -> Unit
+    items: List<ActiveRemoteCard>,
+    onVolumeClick: (MountedRemote) -> Unit,
+    onDriveSafClick: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -420,7 +499,7 @@ private fun MountedVolumesSection(
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        AnimatedVisibility(visible = volumes.isEmpty()) {
+        AnimatedVisibility(visible = items.isEmpty()) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(22.dp),
@@ -432,7 +511,7 @@ private fun MountedVolumesSection(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.size(40.dp)
                     ) {
@@ -440,7 +519,7 @@ private fun MountedVolumesSection(
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -453,70 +532,221 @@ private fun MountedVolumesSection(
             }
         }
 
-        if (volumes.isNotEmpty()) {
+        if (items.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(volumes, key = { it.id }) { volume ->
-                    ElevatedCard(
-                        modifier = Modifier
-                            .width(196.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable { onVolumeClick(volume) }
-                            .testTag("mounted_volume_card_${volume.id}"),
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = if (volume.isMounted) {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            }
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (volume.isMounted) {
-                                        Icons.Rounded.CheckCircle
-                                    } else {
-                                        Icons.Rounded.CloudOff
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = if (volume.isMounted) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "Manage volume",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            Text(
-                                text = volume.volumeName,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = volume.providerDisplayName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                items(
+                    items = items,
+                    key = { card ->
+                        when (card) {
+                            is ActiveRemoteCard.Rclone -> "rc:${card.volume.id}"
+                            is ActiveRemoteCard.DriveSaf -> "saf:drive"
                         }
                     }
+                ) { card ->
+                    when (card) {
+                        is ActiveRemoteCard.Rclone -> {
+                            val volume = card.volume
+                            ElevatedCard(
+                                modifier = Modifier
+                                    .width(196.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .clickable { onVolumeClick(volume) }
+                                    .testTag("mounted_volume_card_${volume.id}"),
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.elevatedCardColors(
+                                    containerColor = if (volume.isMounted) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    }
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (volume.isMounted) {
+                                                Icons.Rounded.CheckCircle
+                                            } else {
+                                                Icons.Rounded.CloudOff
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (volume.isMounted) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "Manage volume",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Text(
+                                        text = volume.volumeName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = volume.providerDisplayName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        is ActiveRemoteCard.DriveSaf -> {
+                            val saf = card.status
+                            val isLinked = !saf.linkedTreeUri.isNullOrBlank()
+                            ElevatedCard(
+                                modifier = Modifier
+                                    .width(196.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .clickable(onClick = onDriveSafClick)
+                                    .testTag("google_drive_saf_card"),
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.elevatedCardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isLinked) Icons.Rounded.CheckCircle else Icons.Rounded.Link,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (isLinked) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "Configure Google Drive SAF",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Text(
+                                        text = saf.label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (isLinked) "Linked folder" else "System provider",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GoogleDriveSafSheet(
+    status: GoogleDriveSafStatus,
+    onBrowseLinked: () -> Unit,
+    onLinkFolder: () -> Unit,
+    onUnlink: () -> Unit,
+    onUseRcloneDrive: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isLinked = !status.linkedTreeUri.isNullOrBlank()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(status.label, style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = if (isLinked) {
+                    "Browse your linked Google Drive folder or change access."
+                } else {
+                    "Select a Google Drive folder via Android file access, or mount full Drive with OAuth."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (isLinked) {
+                Button(
+                    onClick = onBrowseLinked,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Browse")
+                }
+            }
+
+            Button(
+                onClick = onLinkFolder,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text(if (isLinked) "Change folder" else "Link Drive folder")
+            }
+
+            OutlinedButton(
+                onClick = onUseRcloneDrive,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Mount full Drive (OAuth)")
+            }
+
+            if (isLinked) {
+                OutlinedButton(
+                    onClick = onUnlink,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Unlink")
                 }
             }
         }

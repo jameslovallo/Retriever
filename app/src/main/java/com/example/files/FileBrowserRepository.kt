@@ -8,9 +8,9 @@ import com.example.data.RemoteRepository
 import com.example.model.BrowserEntry
 import com.example.model.BrowserLocation
 import com.example.model.FileSortField
+import com.example.model.GoogleDriveSafStatus
 import com.example.model.MountedRemote
 import com.example.model.RenameToken
-import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
@@ -27,25 +27,51 @@ class FileBrowserRepository(
     val localEngine: LocalStorageEngine = LocalStorageEngine(context)
 ) {
 
-    fun listStorages(mountedRemotes: List<MountedRemote>): List<StorageVolumeInfo> {
-        val local = localEngine.listLocalStorages()
-        val remotes = mountedRemotes
-            .filter { it.isMounted }
-            .map { remote ->
-                StorageVolumeInfo(
-                    id = "remote:${remote.id}",
-                    name = remote.volumeName,
-                    kind = StorageKind.REMOTE,
-                    rootPath = "${remote.id}:",
-                    remoteId = remote.id,
-                    providerId = remote.providerId,
-                    freeBytes = if (remote.totalBytes != null && remote.usedBytes != null) {
-                        (remote.totalBytes - remote.usedBytes).coerceAtLeast(0L)
-                    } else null,
-                    totalBytes = remote.totalBytes
+    fun listStorages(
+        mountedRemotes: List<MountedRemote>,
+        driveSafStatus: GoogleDriveSafStatus = GoogleDriveSafStatus()
+    ): List<StorageVolumeInfo> {
+        val localAll = localEngine.listLocalStorages()
+        val internal = localAll.filter { it.kind == StorageKind.INTERNAL }
+        val external = localAll
+            .filter { it.kind == StorageKind.EXTERNAL }
+            .sortedBy { it.name.lowercase(Locale.US) }
+
+        val remoteVolumes = buildList {
+            if (driveSafStatus.isAvailable) {
+                add(
+                    StorageVolumeInfo(
+                        id = SafDriveBridge.DRIVE_SAF_STORAGE_ID,
+                        name = driveSafStatus.label,
+                        kind = StorageKind.SAF_TREE,
+                        rootPath = "",
+                        providerId = "drive",
+                        treeUri = driveSafStatus.linkedTreeUri,
+                        isLinkedSaf = !driveSafStatus.linkedTreeUri.isNullOrBlank()
+                    )
                 )
             }
-        return local + remotes
+            mountedRemotes
+                .filter { it.isMounted }
+                .forEach { remote ->
+                    add(
+                        StorageVolumeInfo(
+                            id = "remote:${remote.id}",
+                            name = remote.volumeName,
+                            kind = StorageKind.REMOTE,
+                            rootPath = "${remote.id}:",
+                            remoteId = remote.id,
+                            providerId = remote.providerId,
+                            freeBytes = if (remote.totalBytes != null && remote.usedBytes != null) {
+                                (remote.totalBytes - remote.usedBytes).coerceAtLeast(0L)
+                            } else null,
+                            totalBytes = remote.totalBytes
+                        )
+                    )
+                }
+        }.sortedBy { it.name.lowercase(Locale.US) }
+
+        return internal + external + remoteVolumes
     }
 
     suspend fun loadEntries(
@@ -62,6 +88,17 @@ class FileBrowserRepository(
                 val raw = when (location.storage.kind) {
                     StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
                         localEngine.listDirectory(location.storage, location.relativePath)
+                    }
+                    StorageKind.SAF_TREE -> {
+                        val treeUri = location.storage.treeUri ?: return@withContext emptyList()
+                        val parentDocId = location.safTrail.lastOrNull()?.first
+                            ?: location.relativePath.takeIf { it.isNotBlank() }
+                        SafDriveBridge.listTreeChildren(
+                            context = context,
+                            treeUriString = treeUri,
+                            parentDocumentId = parentDocId,
+                            storageId = location.storage.id
+                        )
                     }
                     StorageKind.REMOTE -> {
                         val remoteId = location.storage.remoteId ?: return@withContext emptyList()
@@ -116,17 +153,26 @@ class FileBrowserRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = LocalStorageEngine.sanitizeName(folderName)
-            if (location.storage.kind == StorageKind.REMOTE) {
-                val remoteId = location.storage.remoteId ?: error("Missing remote ID")
-                val parentDocId = "$remoteId:${location.relativePath.trim('/')}"
-                remoteRepository.createSafDocumentSync(
-                    parentDocumentId = parentDocId,
-                    mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
-                    displayName = clean
-                ) ?: error("Could not create folder \"$clean\"")
-            } else {
-                val dir = resolveLocalDirectory(location.storage, location.relativePath)
-                localEngine.createFolder(dir, clean).getOrThrow()
+            when (location.storage.kind) {
+                StorageKind.REMOTE -> {
+                    val remoteId = location.storage.remoteId ?: error("Missing remote ID")
+                    val parentDocId = "$remoteId:${location.relativePath.trim('/')}"
+                    remoteRepository.createSafDocumentSync(
+                        parentDocumentId = parentDocId,
+                        mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
+                        displayName = clean
+                    ) ?: error("Could not create folder \"$clean\"")
+                }
+                StorageKind.SAF_TREE -> {
+                    val treeUri = location.storage.treeUri ?: error("Drive folder not linked")
+                    val parentDocId = location.safTrail.lastOrNull()?.first
+                        ?: location.relativePath.takeIf { it.isNotBlank() }
+                    SafDriveBridge.createFolder(context, treeUri, parentDocId, clean).getOrThrow()
+                }
+                StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                    val dir = resolveLocalDirectory(location.storage, location.relativePath)
+                    localEngine.createFolder(dir, clean).getOrThrow()
+                }
             }
             Unit
         }
@@ -135,11 +181,18 @@ class FileBrowserRepository(
     suspend fun renameEntry(entry: BrowserEntry, newName: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = LocalStorageEngine.sanitizeName(newName)
-            if (entry.storageKind == StorageKind.REMOTE) {
-                remoteRepository.renameSafDocumentSync(entry.id, clean)
-                    ?: error("Could not rename \"${entry.name}\"")
-            } else {
-                localEngine.renameFile(File(entry.path), clean).getOrThrow()
+            when (entry.storageKind) {
+                StorageKind.REMOTE -> {
+                    remoteRepository.renameSafDocumentSync(entry.id, clean)
+                        ?: error("Could not rename \"${entry.name}\"")
+                }
+                StorageKind.SAF_TREE -> {
+                    val treeUri = entry.treeUri ?: error("Drive folder not linked")
+                    SafDriveBridge.renameDocument(context, treeUri, entry.path, clean).getOrThrow()
+                }
+                StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                    localEngine.renameFile(File(entry.path), clean).getOrThrow()
+                }
             }
             Unit
         }
@@ -167,10 +220,14 @@ class FileBrowserRepository(
         runCatching {
             var deleted = 0
             for (entry in entries) {
-                val ok = if (entry.storageKind == StorageKind.REMOTE) {
-                    remoteRepository.deleteSafDocumentSync(entry.id)
-                } else {
-                    localEngine.deleteFile(File(entry.path))
+                val ok = when (entry.storageKind) {
+                    StorageKind.REMOTE -> remoteRepository.deleteSafDocumentSync(entry.id)
+                    StorageKind.SAF_TREE -> {
+                        val treeUri = entry.treeUri
+                        if (treeUri.isNullOrBlank()) false
+                        else SafDriveBridge.deleteDocument(context, treeUri, entry.path)
+                    }
+                    StorageKind.INTERNAL, StorageKind.EXTERNAL -> localEngine.deleteFile(File(entry.path))
                 }
                 if (ok) deleted++
             }
@@ -193,42 +250,70 @@ class FileBrowserRepository(
             try {
                 val sourceFiles = mutableListOf<File>()
                 for (entry in entries) {
-                    if (entry.storageKind == StorageKind.REMOTE) {
-                        if (!entry.isDirectory) {
+                    when (entry.storageKind) {
+                        StorageKind.REMOTE -> if (!entry.isDirectory) {
                             remoteRepository.prepareLocalReadFileSync(entry.id)?.let { staged ->
                                 val copyTarget = File(stageDir, entry.name)
                                 staged.copyTo(copyTarget, overwrite = true)
                                 sourceFiles.add(copyTarget)
                             }
                         }
-                    } else {
-                        val f = File(entry.path)
-                        if (f.exists()) sourceFiles.add(f)
+                        StorageKind.SAF_TREE -> if (!entry.isDirectory && !entry.treeUri.isNullOrBlank()) {
+                            SafDriveBridge.copyDocumentToLocalFile(
+                                context,
+                                entry.treeUri,
+                                entry.path,
+                                File(stageDir, entry.name)
+                            )?.let { sourceFiles.add(it) }
+                        }
+                        StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                            val f = File(entry.path)
+                            if (f.exists()) sourceFiles.add(f)
+                        }
                     }
                 }
                 if (sourceFiles.isEmpty()) error("No readable files to compress")
 
                 val destStorage = targetDirectory?.storage
                 val destKind = destStorage?.kind ?: entries.first().storageKind
-                if (destKind == StorageKind.REMOTE) {
-                    val tempZip = File(stageDir, cleanZipName)
-                    val count = localEngine.createZipArchive(sourceFiles, tempZip).getOrThrow()
-                    val remoteId = destStorage?.remoteId ?: entries.first().remoteId ?: error("Remote not found")
-                    val relDir = targetDirectory?.relativePath?.trim('/').orEmpty()
-                    val targetRel = if (relDir.isEmpty()) cleanZipName else "$relDir/$cleanZipName"
-                    val docId = "$remoteId:$targetRel"
-                    val stagingWrite = remoteRepository.prepareLocalWriteFileSync(docId) ?: error("Cannot stage ZIP")
-                    tempZip.copyTo(stagingWrite, overwrite = true)
-                    remoteRepository.commitLocalWriteSync(docId, stagingWrite)
-                    count
-                } else {
-                    val outDir = if (targetDirectory != null) {
-                        resolveLocalDirectory(targetDirectory.storage, targetDirectory.relativePath)
-                    } else {
-                        File(entries.first().path).parentFile ?: localEngine.getInternalRoot()
+                when (destKind) {
+                    StorageKind.REMOTE -> {
+                        val tempZip = File(stageDir, cleanZipName)
+                        val count = localEngine.createZipArchive(sourceFiles, tempZip).getOrThrow()
+                        val remoteId = destStorage?.remoteId ?: entries.first().remoteId ?: error("Remote not found")
+                        val relDir = targetDirectory?.relativePath?.trim('/').orEmpty()
+                        val targetRel = if (relDir.isEmpty()) cleanZipName else "$relDir/$cleanZipName"
+                        val docId = "$remoteId:$targetRel"
+                        val stagingWrite = remoteRepository.prepareLocalWriteFileSync(docId) ?: error("Cannot stage ZIP")
+                        tempZip.copyTo(stagingWrite, overwrite = true)
+                        remoteRepository.commitLocalWriteSync(docId, stagingWrite)
+                        count
                     }
-                    val outZip = uniqueLocalFile(outDir, cleanZipName)
-                    localEngine.createZipArchive(sourceFiles, outZip).getOrThrow()
+                    StorageKind.SAF_TREE -> {
+                        val tempZip = File(stageDir, cleanZipName)
+                        val count = localEngine.createZipArchive(sourceFiles, tempZip).getOrThrow()
+                        val treeUri = destStorage?.treeUri ?: entries.first().treeUri ?: error("Drive folder not linked")
+                        val parentDocId = targetDirectory?.safTrail?.lastOrNull()?.first
+                            ?: targetDirectory?.relativePath?.takeIf { it.isNotBlank() }
+                        SafDriveBridge.uploadLocalFileToTree(
+                            context,
+                            treeUri,
+                            parentDocId,
+                            cleanZipName,
+                            "application/zip",
+                            tempZip
+                        ).getOrThrow()
+                        count
+                    }
+                    StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                        val outDir = if (targetDirectory != null) {
+                            resolveLocalDirectory(targetDirectory.storage, targetDirectory.relativePath)
+                        } else {
+                            File(entries.first().path).parentFile ?: localEngine.getInternalRoot()
+                        }
+                        val outZip = uniqueLocalFile(outDir, cleanZipName)
+                        localEngine.createZipArchive(sourceFiles, outZip).getOrThrow()
+                    }
                 }
             } finally {
                 stageDir.deleteRecursively()
@@ -241,34 +326,54 @@ class FileBrowserRepository(
         currentDirectory: BrowserLocation.Directory?
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val zipFile = if (archiveEntry.storageKind == StorageKind.REMOTE) {
-                remoteRepository.prepareLocalReadFileSync(archiveEntry.id)
+            val tempZip = when (archiveEntry.storageKind) {
+                StorageKind.REMOTE -> remoteRepository.prepareLocalReadFileSync(archiveEntry.id)
                     ?: error("Could not download archive")
-            } else {
-                File(archiveEntry.path)
+                StorageKind.SAF_TREE -> {
+                    val treeUri = archiveEntry.treeUri ?: error("Drive folder not linked")
+                    SafDriveBridge.copyDocumentToLocalFile(
+                        context,
+                        treeUri,
+                        archiveEntry.path,
+                        File(context.cacheDir, "saf_unzip_${archiveEntry.name}")
+                    ) ?: error("Could not read archive")
+                }
+                StorageKind.INTERNAL, StorageKind.EXTERNAL -> File(archiveEntry.path)
             }
             val folderBase = archiveEntry.name.substringBeforeLast('.').ifBlank { "Extracted" }
 
-            if (archiveEntry.storageKind == StorageKind.REMOTE && currentDirectory != null && currentDirectory.storage.kind == StorageKind.REMOTE) {
-                val remoteId = currentDirectory.storage.remoteId ?: error("Remote not found")
-                val stageOut = File(context.cacheDir, "unzip_${System.currentTimeMillis()}").apply { mkdirs() }
-                try {
-                    val count = localEngine.extractZipArchive(zipFile, stageOut).getOrThrow()
-                    val baseRel = currentDirectory.relativePath.trim('/')
-                    val destRootRel = if (baseRel.isEmpty()) folderBase else "$baseRel/$folderBase"
-                    uploadLocalDirectoryToRemote(stageOut, remoteId, destRootRel)
-                    count
-                } finally {
-                    stageOut.deleteRecursively()
+            when {
+                archiveEntry.storageKind == StorageKind.REMOTE &&
+                    currentDirectory != null &&
+                    currentDirectory.storage.kind == StorageKind.REMOTE -> {
+                    val remoteId = currentDirectory.storage.remoteId ?: error("Remote not found")
+                    val stageOut = File(context.cacheDir, "unzip_${System.currentTimeMillis()}").apply { mkdirs() }
+                    try {
+                        val count = localEngine.extractZipArchive(tempZip, stageOut).getOrThrow()
+                        val baseRel = currentDirectory.relativePath.trim('/')
+                        val destRootRel = if (baseRel.isEmpty()) folderBase else "$baseRel/$folderBase"
+                        uploadLocalDirectoryToRemote(stageOut, remoteId, destRootRel)
+                        count
+                    } finally {
+                        stageOut.deleteRecursively()
+                    }
                 }
-            } else {
-                val parentDir = if (currentDirectory != null && currentDirectory.storage.kind != StorageKind.REMOTE) {
-                    resolveLocalDirectory(currentDirectory.storage, currentDirectory.relativePath)
-                } else {
-                    File(archiveEntry.path).parentFile ?: localEngine.getInternalRoot()
+                archiveEntry.storageKind == StorageKind.SAF_TREE -> {
+                    val parentDir = localEngine.getInternalRoot()
+                    val targetDir = uniqueLocalFile(parentDir, folderBase)
+                    localEngine.extractZipArchive(tempZip, targetDir).getOrThrow()
                 }
-                val targetDir = uniqueLocalFile(parentDir, folderBase)
-                localEngine.extractZipArchive(zipFile, targetDir).getOrThrow()
+                else -> {
+                    val parentDir = if (currentDirectory != null &&
+                        (currentDirectory.storage.kind == StorageKind.INTERNAL || currentDirectory.storage.kind == StorageKind.EXTERNAL)
+                    ) {
+                        resolveLocalDirectory(currentDirectory.storage, currentDirectory.relativePath)
+                    } else {
+                        File(archiveEntry.path).parentFile ?: localEngine.getInternalRoot()
+                    }
+                    val targetDir = uniqueLocalFile(parentDir, folderBase)
+                    localEngine.extractZipArchive(tempZip, targetDir).getOrThrow()
+                }
             }
         }
     }
@@ -280,11 +385,11 @@ class FileBrowserRepository(
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             var count = 0
-            val dstIsRemote = destination.storage.kind == StorageKind.REMOTE
+            val dstKind = destination.storage.kind
             for (entry in entries) {
-                val srcIsRemote = entry.storageKind == StorageKind.REMOTE
+                val srcKind = entry.storageKind
                 val ok = when {
-                    !srcIsRemote && !dstIsRemote -> {
+                    srcKind.isLocal() && dstKind.isLocal() -> {
                         val destDir = resolveLocalDirectory(destination.storage, destination.relativePath)
                         val res = if (isMove) {
                             localEngine.moveFile(File(entry.path), destDir)
@@ -293,7 +398,7 @@ class FileBrowserRepository(
                         }
                         res.isSuccess
                     }
-                    srcIsRemote && dstIsRemote -> {
+                    srcKind == StorageKind.REMOTE && dstKind == StorageKind.REMOTE -> {
                         val targetRemoteId = destination.storage.remoteId ?: continue
                         val targetParentDocId = "$targetRemoteId:${destination.relativePath.trim('/')}"
                         if (isMove) {
@@ -305,7 +410,7 @@ class FileBrowserRepository(
                             remoteRepository.copySafDocumentSync(entry.id, targetParentDocId) != null
                         }
                     }
-                    !srcIsRemote && dstIsRemote -> {
+                    srcKind.isLocal() && dstKind == StorageKind.REMOTE -> {
                         val targetRemoteId = destination.storage.remoteId ?: continue
                         val baseRel = destination.relativePath.trim('/')
                         val destRel = if (baseRel.isEmpty()) entry.name else "$baseRel/${entry.name}"
@@ -323,8 +428,7 @@ class FileBrowserRepository(
                         if (isMove) localEngine.deleteFile(localFile)
                         true
                     }
-                    else -> {
-                        // remote -> local
+                    srcKind == StorageKind.REMOTE && dstKind.isLocal() -> {
                         val destDir = resolveLocalDirectory(destination.storage, destination.relativePath)
                         if (entry.isDirectory) {
                             val localSubDir = uniqueLocalFile(destDir, entry.name).apply { mkdirs() }
@@ -341,10 +445,66 @@ class FileBrowserRepository(
                             } else false
                         }
                     }
+                    dstKind == StorageKind.SAF_TREE -> {
+                        val treeUri = destination.storage.treeUri ?: continue
+                        val parentDocId = destination.safTrail.lastOrNull()?.first
+                            ?: destination.relativePath.takeIf { it.isNotBlank() }
+                        if (entry.isDirectory) {
+                            false
+                        } else {
+                            val localSrc = materializeEntryToTempFile(entry) ?: continue
+                            SafDriveBridge.uploadLocalFileToTree(
+                                context,
+                                treeUri,
+                                parentDocId,
+                                entry.name,
+                                entry.mimeType,
+                                localSrc
+                            ).isSuccess.also { success ->
+                                if (success && isMove) {
+                                    deleteEntries(listOf(entry))
+                                }
+                            }
+                        }
+                    }
+                    srcKind == StorageKind.SAF_TREE && dstKind.isLocal() -> {
+                        if (entry.isDirectory) {
+                            false
+                        } else {
+                            val destDir = resolveLocalDirectory(destination.storage, destination.relativePath)
+                            val target = uniqueLocalFile(destDir, entry.name)
+                            val treeUri = entry.treeUri ?: continue
+                            val downloaded = SafDriveBridge.copyDocumentToLocalFile(context, treeUri, entry.path, target)
+                            if (downloaded != null) {
+                                if (isMove) SafDriveBridge.deleteDocument(context, treeUri, entry.path)
+                                true
+                            } else false
+                        }
+                    }
+                    else -> false
                 }
                 if (ok) count++
             }
             count
+        }
+    }
+
+    private fun StorageKind.isLocal(): Boolean =
+        this == StorageKind.INTERNAL || this == StorageKind.EXTERNAL
+
+    private fun materializeEntryToTempFile(entry: BrowserEntry): File? {
+        return when (entry.storageKind) {
+            StorageKind.INTERNAL, StorageKind.EXTERNAL -> File(entry.path).takeIf { it.exists() && it.isFile }
+            StorageKind.REMOTE -> remoteRepository.prepareLocalReadFileSync(entry.id)
+            StorageKind.SAF_TREE -> {
+                val treeUri = entry.treeUri ?: return null
+                SafDriveBridge.copyDocumentToLocalFile(
+                    context,
+                    treeUri,
+                    entry.path,
+                    File(context.cacheDir, "saf_xfer_${entry.name}")
+                )
+            }
         }
     }
 
@@ -354,10 +514,18 @@ class FileBrowserRepository(
             val uris = mutableListOf<Uri>()
             for (entry in entries) {
                 if (entry.isDirectory) continue
-                val file = if (entry.storageKind == StorageKind.REMOTE) {
-                    remoteRepository.prepareLocalReadFileSync(entry.id)
-                } else {
-                    File(entry.path)
+                val file = when (entry.storageKind) {
+                    StorageKind.REMOTE -> remoteRepository.prepareLocalReadFileSync(entry.id)
+                    StorageKind.SAF_TREE -> {
+                        val treeUri = entry.treeUri ?: continue
+                        SafDriveBridge.copyDocumentToLocalFile(
+                            context,
+                            treeUri,
+                            entry.path,
+                            File(context.cacheDir, "share_stage/${LocalStorageEngine.sanitizeName(entry.name)}")
+                        )
+                    }
+                    StorageKind.INTERNAL, StorageKind.EXTERNAL -> File(entry.path)
                 }
                 if (file != null && file.exists() && file.isFile) {
                     val shareFile = ensureShareableFile(file, entry.name)

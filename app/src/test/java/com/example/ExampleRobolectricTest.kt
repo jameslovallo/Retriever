@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ProviderInfo
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -79,10 +80,11 @@ class ExampleRobolectricTest {
             scenario.recreate()
             composeRule.waitForIdle()
 
-            // Bottom navigation bar & custom Files Home screen
+            // Bottom navigation bar & custom Files Home screen with Favorites header
             composeRule.onNodeWithTag("tab_files").assertIsDisplayed()
             composeRule.onNodeWithTag("tab_remotes").assertIsDisplayed()
             composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
+            composeRule.onNodeWithTag("favorites_header").assertIsDisplayed().assertTextEquals("Favorites")
             composeRule.onNodeWithTag("shortcut_card_documents").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_downloads").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
@@ -348,5 +350,64 @@ class ExampleRobolectricTest {
             tokens = listOf(RenameToken.CustomText("Same"))
         )
         assertEquals(listOf("Same.jpg", "Same (2).jpg"), deduped)
+    }
+
+    @Test
+    fun listStoragesShowsInternalFirstThenRemotesAlphabeticallyIncludingGoogleDriveSaf() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val repo = app.fileBrowserRepository
+        val remotes = listOf(
+            com.example.model.MountedRemote(
+                id = "zeta",
+                volumeName = "Zeta Bucket",
+                rcloneSectionName = "rover_zeta",
+                providerId = "s3",
+                providerDisplayName = "Amazon S3",
+                accountLabel = "zeta",
+                isMounted = true,
+                syncStatus = com.example.model.VolumeSyncStatus.MOUNTED,
+                lastSyncedAt = 0L,
+                createdAt = 1L
+            ),
+            com.example.model.MountedRemote(
+                id = "alpha",
+                volumeName = "Alpha Box",
+                rcloneSectionName = "rover_alpha",
+                providerId = "dropbox",
+                providerDisplayName = "Dropbox",
+                accountLabel = "alpha",
+                isMounted = true,
+                syncStatus = com.example.model.VolumeSyncStatus.MOUNTED,
+                lastSyncedAt = 0L,
+                createdAt = 2L
+            )
+        )
+        val safStatus = com.example.model.GoogleDriveSafStatus(
+            isAvailable = true,
+            authority = "com.google.android.apps.docs.storage"
+        )
+
+        val ordered = repo.listStorages(remotes, safStatus)
+        assertEquals(StorageKind.INTERNAL, ordered.first().kind)
+        assertEquals("Internal storage", ordered.first().name)
+
+        val remoteNames = ordered.dropWhile {
+            it.kind == StorageKind.INTERNAL || it.kind == StorageKind.EXTERNAL
+        }.map { it.name }
+        assertEquals(listOf("Alpha Box", "Google Drive (SAF)", "Zeta Bucket"), remoteNames)
+    }
+
+    @Test
+    fun safDriveBridgeDetectsGoogleDriveProviderWhenInstalled() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val shadowPm = shadowOf(app.packageManager)
+        val pkgInfo = android.content.pm.PackageInfo().apply {
+            packageName = "com.google.android.apps.docs"
+        }
+        shadowPm.installPackage(pkgInfo)
+
+        val status = com.example.files.SafDriveBridge.detectGoogleDriveSaf(app)
+        assertTrue(status.isAvailable)
+        assertEquals("Google Drive (SAF)", status.label)
     }
 }

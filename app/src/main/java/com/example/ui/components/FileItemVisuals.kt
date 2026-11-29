@@ -64,8 +64,8 @@ fun shortcutIcon(shortcut: ShortcutType): ImageVector = when (shortcut) {
 fun shortcutContainerColor(shortcut: ShortcutType): Color = when (shortcut) {
     ShortcutType.DOCUMENTS -> MaterialTheme.colorScheme.primaryContainer
     ShortcutType.DOWNLOADS -> MaterialTheme.colorScheme.secondaryContainer
-    ShortcutType.IMAGES -> MaterialTheme.colorScheme.tertiaryContainer
-    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
+    ShortcutType.IMAGES -> MaterialTheme.colorScheme.surfaceContainerHighest
+    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.surfaceContainerHighest
     ShortcutType.AUDIO -> MaterialTheme.colorScheme.secondaryContainer
     ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.primaryContainer
     ShortcutType.RECENT -> MaterialTheme.colorScheme.tertiaryContainer
@@ -75,8 +75,8 @@ fun shortcutContainerColor(shortcut: ShortcutType): Color = when (shortcut) {
 fun shortcutContentColor(shortcut: ShortcutType): Color = when (shortcut) {
     ShortcutType.DOCUMENTS -> MaterialTheme.colorScheme.onPrimaryContainer
     ShortcutType.DOWNLOADS -> MaterialTheme.colorScheme.onSecondaryContainer
-    ShortcutType.IMAGES -> MaterialTheme.colorScheme.onTertiaryContainer
-    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.onErrorContainer
+    ShortcutType.IMAGES -> MaterialTheme.colorScheme.onSurfaceVariant
+    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.onSurfaceVariant
     ShortcutType.AUDIO -> MaterialTheme.colorScheme.onSecondaryContainer
     ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.onPrimaryContainer
     ShortcutType.RECENT -> MaterialTheme.colorScheme.onTertiaryContainer
@@ -86,6 +86,7 @@ fun shortcutContentColor(shortcut: ShortcutType): Color = when (shortcut) {
 fun storageIcon(storage: StorageVolumeInfo): ImageVector = when (storage.kind) {
     StorageKind.INTERNAL -> Icons.Rounded.PhoneAndroid
     StorageKind.EXTERNAL -> Icons.Rounded.SdStorage
+    StorageKind.SAF_TREE -> Icons.Rounded.CloudQueue
     StorageKind.REMOTE -> {
         storage.providerId?.let { RcloneProviderCatalog.findById(it) }?.let { iconForProvider(it) }
             ?: Icons.Rounded.CloudQueue
@@ -170,8 +171,8 @@ private fun fallbackFileIconAndTint(entry: BrowserEntry): Pair<ImageVector, Colo
     val mime = entry.mimeType.lowercase()
     val ext = entry.extension.lowercase()
     return when {
-        mime.startsWith("image/") -> Icons.Rounded.Image to MaterialTheme.colorScheme.tertiary
-        mime.startsWith("video/") -> Icons.Rounded.Movie to MaterialTheme.colorScheme.error
+        mime.startsWith("image/") -> Icons.Rounded.Image to MaterialTheme.colorScheme.onSurfaceVariant
+        mime.startsWith("video/") -> Icons.Rounded.Movie to MaterialTheme.colorScheme.onSurfaceVariant
         mime.startsWith("audio/") -> Icons.Rounded.AudioFile to MaterialTheme.colorScheme.secondary
         mime == "application/pdf" || ext == "pdf" -> Icons.Rounded.PictureAsPdf to MaterialTheme.colorScheme.error
         entry.isZipArchive || ext in setOf("tar", "gz", "7z", "rar") -> Icons.Rounded.FolderZip to MaterialTheme.colorScheme.tertiary

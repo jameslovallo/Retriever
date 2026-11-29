@@ -67,6 +67,35 @@ class ThumbnailManager(
                 }
             }
 
+            if (entry.storageKind == StorageKind.SAF_TREE && !entry.treeUri.isNullOrBlank()) {
+                val safBitmap = remoteSemaphore.withPermit {
+                    SafDriveBridge.loadTreeThumbnail(context, entry.treeUri, entry.path, targetPx)
+                        ?: SafDriveBridge.copyDocumentToLocalFile(
+                            context = context,
+                            treeUriString = entry.treeUri,
+                            docId = entry.path,
+                            destFile = File(context.cacheDir, "saf_thumb_${key}.${entry.extension.ifBlank { "tmp" }}")
+                        )?.let { tempFile ->
+                            try {
+                                decodeThumbnailBitmap(tempFile, entry, targetPx)
+                            } finally {
+                                tempFile.delete()
+                            }
+                        }
+                }
+                if (safBitmap != null) {
+                    runCatching {
+                        FileOutputStream(diskFile).use { out ->
+                            safBitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                        }
+                    }
+                    val img = safBitmap.asImageBitmap()
+                    memoryCache.put(key, img)
+                    return@withContext img
+                }
+                return@withContext null
+            }
+
             val sourceFile: File? = if (entry.storageKind == StorageKind.REMOTE) {
                 remoteSemaphore.withPermit {
                     remoteRepository.prepareLocalReadFileSync(entry.id)

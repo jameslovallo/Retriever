@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +54,8 @@ import com.example.model.BrowserEntry
 @Composable
 fun SelectionActionsSheet(
     selectedEntries: List<BrowserEntry>,
+    isSingleFavorited: Boolean,
+    onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
     onOpenWith: () -> Unit,
     onRenameSingle: () -> Unit,
@@ -131,6 +135,18 @@ fun SelectionActionsSheet(
                     onClick = {
                         onDismiss()
                         onOpenWith()
+                    }
+                )
+            }
+
+            if (single != null) {
+                ActionSheetRow(
+                    icon = if (isSingleFavorited) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    label = if (isSingleFavorited) "Remove from Favorites" else "Add to Favorites",
+                    testTag = "action_favorite",
+                    onClick = {
+                        onDismiss()
+                        onToggleFavorite()
                     }
                 )
             }

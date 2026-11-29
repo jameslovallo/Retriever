@@ -62,18 +62,26 @@ class MainActivity : ComponentActivity() {
                     notificationsGranted = isNotificationsGranted(context)
                 }
 
+                val viewModel: RoverViewModel = viewModel()
+
+                val safTreeLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocumentTree()
+                ) { uri ->
+                    viewModel.onGoogleDriveSafTreePicked(uri)
+                }
+
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             storageGranted = isStorageAccessGranted(context)
                             notificationsGranted = isNotificationsGranted(context)
+                            viewModel.refreshGoogleDriveSaf()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
-                val viewModel: RoverViewModel = viewModel()
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val allGranted = storageGranted && notificationsGranted
 
@@ -109,8 +117,14 @@ class MainActivity : ComponentActivity() {
                         RoverHomeScreen(
                             uiState = uiState,
                             thumbnailManager = viewModel.thumbnailManager,
-                            onOpenHome = viewModel::openHome,
                             onOpenCategory = viewModel::openCategory,
+                            onOpenPinnedFavorite = { fav ->
+                                viewModel.openPinnedFavorite(fav) { singleFile ->
+                                    viewModel.openSingleFile(singleFile) { viewIntent ->
+                                        runCatching { context.startActivity(viewIntent) }
+                                    }
+                                }
+                            },
                             onOpenStorage = viewModel::openStorage,
                             onOpenEntry = { entry ->
                                 viewModel.openEntry(entry) { singleFile ->
@@ -124,6 +138,9 @@ class MainActivity : ComponentActivity() {
                             onSelectSortField = viewModel::setSortField,
                             onToggleSortDirection = viewModel::toggleSortDirection,
                             onUpdateShortcuts = viewModel::updateShortcuts,
+                            onRemovePinnedFavorite = viewModel::removePinnedFavorite,
+                            onToggleLocationFavorite = viewModel::toggleFavoriteForCurrentLocation,
+                            onToggleEntryFavorite = viewModel::toggleFavoriteForEntry,
                             onToggleSelection = viewModel::toggleSelection,
                             onSetSelection = viewModel::setSelection,
                             onSelectAll = viewModel::selectAll,
@@ -139,6 +156,10 @@ class MainActivity : ComponentActivity() {
                             onOpenSingleFile = viewModel::openSingleFile,
                             loadFolderChildren = viewModel::loadFolderPickerChildren,
                             onBrowseRemoteVolume = viewModel::openRemoteVolume,
+                            onRequestLinkGoogleDriveSaf = { authority ->
+                                safTreeLauncher.launch(com.example.files.SafDriveBridge.initialPickerUri(authority))
+                            },
+                            onUnlinkGoogleDriveSaf = viewModel::unlinkGoogleDriveSaf,
                             onSearchChange = viewModel::onSearchQueryChanged,
                             onCategorySelect = viewModel::onCategorySelected,
                             onProviderClick = viewModel::openProviderAuth,

@@ -22,8 +22,29 @@ enum class ShortcutType(
 enum class StorageKind {
     INTERNAL,
     EXTERNAL,
-    REMOTE
+    REMOTE,
+    SAF_TREE
 }
+
+data class PinnedFavorite(
+    val id: String,
+    val label: String,
+    val storageId: String,
+    val storageKind: StorageKind,
+    val relativePath: String,
+    val isDirectory: Boolean = true,
+    val remoteId: String? = null,
+    val treeUri: String? = null,
+    val mimeType: String = "",
+    val extension: String = ""
+)
+
+data class GoogleDriveSafStatus(
+    val isAvailable: Boolean = false,
+    val authority: String? = null,
+    val linkedTreeUri: String? = null,
+    val label: String = "Google Drive (SAF)"
+)
 
 data class StorageVolumeInfo(
     val id: String,
@@ -32,6 +53,8 @@ data class StorageVolumeInfo(
     val rootPath: String = "",
     val remoteId: String? = null,
     val providerId: String? = null,
+    val treeUri: String? = null,
+    val isLinkedSaf: Boolean = true,
     val freeBytes: Long? = null,
     val totalBytes: Long? = null
 )
@@ -50,6 +73,7 @@ data class BrowserEntry(
     val storageId: String,
     val storageKind: StorageKind,
     val remoteId: String? = null,
+    val treeUri: String? = null,
     val childCount: Int? = null
 ) {
     val isZipArchive: Boolean
@@ -81,7 +105,8 @@ sealed interface BrowserLocation {
     data class Category(val shortcut: ShortcutType) : BrowserLocation
     data class Directory(
         val storage: StorageVolumeInfo,
-        val relativePath: String = ""
+        val relativePath: String = "",
+        val safTrail: List<Pair<String, String>> = emptyList()
     ) : BrowserLocation
 }
 

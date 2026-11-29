@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.example.model.BrowserEntry
 import com.example.model.BrowserLocation
+import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -86,14 +87,25 @@ fun FolderDestinationSheet(
                 if (activeDir != null) {
                     IconButton(
                         onClick = {
-                            val clean = activeDir.relativePath.trim('/')
-                            currentDir = if (clean.isEmpty()) {
-                                null
+                            if (activeDir.storage.kind == StorageKind.SAF_TREE) {
+                                currentDir = if (activeDir.safTrail.isEmpty()) {
+                                    null
+                                } else {
+                                    BrowserLocation.Directory(
+                                        storage = activeDir.storage,
+                                        safTrail = activeDir.safTrail.dropLast(1)
+                                    )
+                                }
                             } else {
-                                BrowserLocation.Directory(
-                                    activeDir.storage,
-                                    clean.substringBeforeLast('/', "")
-                                )
+                                val clean = activeDir.relativePath.trim('/')
+                                currentDir = if (clean.isEmpty()) {
+                                    null
+                                } else {
+                                    BrowserLocation.Directory(
+                                        activeDir.storage,
+                                        clean.substringBeforeLast('/', "")
+                                    )
+                                }
                             }
                         }
                     ) {
@@ -102,8 +114,11 @@ fun FolderDestinationSheet(
                 }
                 Text(
                     text = activeDir?.let {
-                        if (it.relativePath.isBlank()) it.storage.name
-                        else it.relativePath.substringAfterLast('/')
+                        when {
+                            it.safTrail.isNotEmpty() -> it.safTrail.last().second
+                            it.relativePath.isBlank() -> it.storage.name
+                            else -> it.relativePath.substringAfterLast('/')
+                        }
                     } ?: title,
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f)
@@ -117,7 +132,7 @@ fun FolderDestinationSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (currentDir == null) {
-                    items(storages, key = { it.id }) { storage ->
+                    items(storages.filter { it.isLinkedSaf }, key = { it.id }) { storage ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(16.dp),
@@ -134,7 +149,7 @@ fun FolderDestinationSheet(
                                 Icon(
                                     imageVector = storageIcon(storage),
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(storage.name, style = MaterialTheme.typography.titleSmall)
                             }
@@ -170,12 +185,20 @@ fun FolderDestinationSheet(
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable {
                                     val cur = currentDir ?: return@clickable
-                                    val nextRel = if (cur.relativePath.isBlank()) {
-                                        folder.name
+                                    if (cur.storage.kind == StorageKind.SAF_TREE) {
+                                        currentDir = BrowserLocation.Directory(
+                                            storage = cur.storage,
+                                            relativePath = folder.path,
+                                            safTrail = cur.safTrail + (folder.path to folder.name)
+                                        )
                                     } else {
-                                        "${cur.relativePath.trim('/')}/${folder.name}"
+                                        val nextRel = if (cur.relativePath.isBlank()) {
+                                            folder.name
+                                        } else {
+                                            "${cur.relativePath.trim('/')}/${folder.name}"
+                                        }
+                                        currentDir = BrowserLocation.Directory(cur.storage, nextRel)
                                     }
-                                    currentDir = BrowserLocation.Directory(cur.storage, nextRel)
                                 }
                         ) {
                             Row(

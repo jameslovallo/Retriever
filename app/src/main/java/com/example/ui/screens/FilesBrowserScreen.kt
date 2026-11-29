@@ -7,9 +7,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,16 +30,21 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +53,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,19 +71,20 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -90,9 +98,9 @@ import com.example.model.BrowserEntry
 import com.example.model.BrowserLocation
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
+import com.example.model.PinnedFavorite
 import com.example.model.RenameToken
 import com.example.model.ShortcutType
-import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.ui.FileBrowserState
 import com.example.ui.components.BatchRenameSheet
@@ -106,6 +114,7 @@ import com.example.ui.components.shortcutContainerColor
 import com.example.ui.components.shortcutContentColor
 import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,8 +122,8 @@ import kotlinx.coroutines.launch
 fun FilesBrowserScreen(
     state: FileBrowserState,
     thumbnailManager: ThumbnailManager,
-    onOpenHome: () -> Unit,
     onOpenCategory: (ShortcutType) -> Unit,
+    onOpenPinnedFavorite: (PinnedFavorite) -> Unit,
     onOpenStorage: (StorageVolumeInfo) -> Unit,
     onOpenEntry: (BrowserEntry) -> Unit,
     onNavigateUp: () -> Boolean,
@@ -122,6 +131,9 @@ fun FilesBrowserScreen(
     onSelectSortField: (FileSortField) -> Unit,
     onToggleSortDirection: () -> Unit,
     onUpdateShortcuts: (List<ShortcutType>) -> Unit,
+    onRemovePinnedFavorite: (String) -> Unit,
+    onToggleLocationFavorite: () -> Unit,
+    onToggleEntryFavorite: (BrowserEntry) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSetSelection: (Set<String>) -> Unit,
     onSelectAll: () -> Unit,
@@ -173,22 +185,26 @@ fun FilesBrowserScreen(
             ModalDrawerSheet(
                 drawerContainerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
-                    .width(320.dp)
+                    .width(310.dp)
                     .testTag("home_slide_drawer")
             ) {
-                FilesHomeContent(
+                FilesHomeListContent(
                     shortcuts = state.shortcuts,
+                    pinnedFavorites = state.pinnedFavorites,
                     storages = state.storages,
                     onShortcutClick = { shortcut ->
                         scope.launch { drawerState.close() }
                         onOpenCategory(shortcut)
+                    },
+                    onPinnedFavoriteClick = { fav ->
+                        scope.launch { drawerState.close() }
+                        onOpenPinnedFavorite(fav)
                     },
                     onStorageClick = { storage ->
                         scope.launch { drawerState.close() }
                         onOpenStorage(storage)
                     },
                     onCustomizeClick = { showCustomizeSheet = true },
-                    contentPadding = PaddingValues(16.dp),
                     tagPrefix = "drawer_"
                 )
             }
@@ -197,6 +213,7 @@ fun FilesBrowserScreen(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = MaterialTheme.colorScheme.background,
+            floatingActionButtonPosition = FabPosition.Center,
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -210,18 +227,14 @@ fun FilesBrowserScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Menu,
-                                    contentDescription = "Open home menu"
+                                    contentDescription = "Open favorites & storage menu"
                                 )
                             }
                         }
                     },
                     title = {
                         Text(
-                            text = if (state.selectedIds.isNotEmpty()) {
-                                "${state.selectedIds.size} selected"
-                            } else {
-                                state.title
-                            },
+                            text = state.title,
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -236,6 +249,21 @@ fun FilesBrowserScreen(
                                 Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
                             }
                         } else if (!isHome) {
+                            val favActive = state.isCurrentLocationFavorited
+                            IconButton(
+                                onClick = onToggleLocationFavorite,
+                                modifier = Modifier.testTag("toggle_favorite_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (favActive) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = if (favActive) "Remove from Favorites" else "Add to Favorites",
+                                    tint = if (favActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                             IconButton(
                                 onClick = { showSortSheet = true },
                                 modifier = Modifier.testTag("view_sort_button")
@@ -261,10 +289,13 @@ fun FilesBrowserScreen(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         icon = {
-                            Icon(Icons.Rounded.MoreHoriz, contentDescription = null)
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Modify selected"
+                            )
                         },
                         text = {
-                            Text("${state.selectedIds.size}")
+                            Text("${state.selectedIds.size} selected")
                         },
                         modifier = Modifier.testTag("selection_fab")
                     )
@@ -277,10 +308,12 @@ fun FilesBrowserScreen(
                     .padding(innerPadding)
             ) {
                 if (isHome) {
-                    FilesHomeContent(
+                    FilesHomeGridContent(
                         shortcuts = state.shortcuts,
+                        pinnedFavorites = state.pinnedFavorites,
                         storages = state.storages,
                         onShortcutClick = onOpenCategory,
+                        onPinnedFavoriteClick = onOpenPinnedFavorite,
                         onStorageClick = onOpenStorage,
                         onCustomizeClick = { showCustomizeSheet = true },
                         modifier = Modifier.testTag("files_home_view")
@@ -352,21 +385,26 @@ fun FilesBrowserScreen(
     if (showCustomizeSheet) {
         ShortcutCustomizeSheet(
             currentShortcuts = state.shortcuts,
+            pinnedFavorites = state.pinnedFavorites,
             onUpdateShortcuts = onUpdateShortcuts,
+            onRemovePinnedFavorite = onRemovePinnedFavorite,
             onDismiss = { showCustomizeSheet = false }
         )
     }
 
     if (showActionsSheet && state.selectedEntries.isNotEmpty()) {
         val selected = state.selectedEntries
+        val single = selected.singleOrNull()
         SelectionActionsSheet(
             selectedEntries = selected,
+            isSingleFavorited = single?.let { state.isEntryFavorited(it) } == true,
+            onToggleFavorite = { single?.let(onToggleEntryFavorite) },
             onShare = { onShareEntries(selected) },
-            onOpenWith = { selected.firstOrNull()?.let(onOpenSingleFile) },
-            onRenameSingle = { renameTarget = selected.firstOrNull() },
+            onOpenWith = { single?.let(onOpenSingleFile) },
+            onRenameSingle = { renameTarget = single },
             onBatchRename = { showBatchRenameSheet = true },
             onCompress = { showCompressDialog = true },
-            onExtract = { selected.firstOrNull()?.let(onExtractArchive) },
+            onExtract = { single?.let(onExtractArchive) },
             onCopyTo = { transferModeIsMove = false },
             onMoveTo = { transferModeIsMove = true },
             onSelectAll = onSelectAll,
@@ -445,46 +483,28 @@ fun FilesBrowserScreen(
 }
 
 @Composable
-private fun FilesHomeContent(
+private fun FilesHomeGridContent(
     shortcuts: List<ShortcutType>,
+    pinnedFavorites: List<PinnedFavorite>,
     storages: List<StorageVolumeInfo>,
     onShortcutClick: (ShortcutType) -> Unit,
+    onPinnedFavoriteClick: (PinnedFavorite) -> Unit,
     onStorageClick: (StorageVolumeInfo) -> Unit,
     onCustomizeClick: () -> Unit,
-    contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-    tagPrefix: String = "",
     modifier: Modifier = Modifier
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
-        contentPadding = contentPadding,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(span = { GridItemSpan(2) }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.categories_label),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                IconButton(
-                    onClick = onCustomizeClick,
-                    modifier = Modifier.testTag("${tagPrefix}customize_shortcuts_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Customize shortcuts",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            FavoritesSectionHeader(
+                onCustomizeClick = onCustomizeClick,
+                tagPrefix = ""
+            )
         }
 
         items(shortcuts, key = { it.id }) { shortcut ->
@@ -493,7 +513,7 @@ private fun FilesHomeContent(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .clickable { onShortcutClick(shortcut) }
-                    .testTag("${tagPrefix}shortcut_card_${shortcut.id.lowercase()}"),
+                    .testTag("shortcut_card_${shortcut.id.lowercase()}"),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.elevatedCardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -530,6 +550,49 @@ private fun FilesHomeContent(
             }
         }
 
+        items(pinnedFavorites, key = { it.id }) { fav ->
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable { onPinnedFavoriteClick(fav) }
+                    .testTag("pinned_favorite_card_${fav.id}"),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (fav.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = fav.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         item(span = { GridItemSpan(2) }) {
             Text(
                 text = stringResource(R.string.storages_label),
@@ -540,69 +603,230 @@ private fun FilesHomeContent(
         }
 
         items(storages, key = { it.id }, span = { GridItemSpan(2) }) { storage ->
-            ElevatedCard(
+            StorageRowCard(
+                storage = storage,
+                onClick = { onStorageClick(storage) },
+                modifier = Modifier.testTag("storage_card_${storage.id}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilesHomeListContent(
+    shortcuts: List<ShortcutType>,
+    pinnedFavorites: List<PinnedFavorite>,
+    storages: List<StorageVolumeInfo>,
+    onShortcutClick: (ShortcutType) -> Unit,
+    onPinnedFavoriteClick: (PinnedFavorite) -> Unit,
+    onStorageClick: (StorageVolumeInfo) -> Unit,
+    onCustomizeClick: () -> Unit,
+    tagPrefix: String
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            FavoritesSectionHeader(
+                onCustomizeClick = onCustomizeClick,
+                tagPrefix = tagPrefix
+            )
+        }
+
+        items(shortcuts, key = { it.id }) { shortcut ->
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .clickable { onStorageClick(storage) }
-                    .testTag("${tagPrefix}storage_card_${storage.id}"),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onShortcutClick(shortcut) }
+                    .testTag("${tagPrefix}shortcut_card_${shortcut.id.lowercase()}")
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
-                        color = when (storage.kind) {
-                            StorageKind.INTERNAL -> MaterialTheme.colorScheme.primaryContainer
-                            StorageKind.EXTERNAL -> MaterialTheme.colorScheme.secondaryContainer
-                            StorageKind.REMOTE -> MaterialTheme.colorScheme.tertiaryContainer
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.size(44.dp)
+                        color = shortcutContainerColor(shortcut),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = storageIcon(storage),
+                                imageVector = shortcutIcon(shortcut),
                                 contentDescription = null,
-                                tint = when (storage.kind) {
-                                    StorageKind.INTERNAL -> MaterialTheme.colorScheme.onPrimaryContainer
-                                    StorageKind.EXTERNAL -> MaterialTheme.colorScheme.onSecondaryContainer
-                                    StorageKind.REMOTE -> MaterialTheme.colorScheme.onTertiaryContainer
-                                }
+                                tint = shortcutContentColor(shortcut),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    Text(
+                        text = shortcut.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = storage.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        storage.freeBytes?.let { free ->
-                            val freeText = "${FileBrowserRepository.formatCompactBytes(free)} free"
-                            Text(
-                                text = freeText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+        items(pinnedFavorites, key = { it.id }) { fav ->
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onPinnedFavoriteClick(fav) }
+                    .testTag("${tagPrefix}pinned_favorite_${fav.id}")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (fav.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    Text(
+                        text = fav.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = stringResource(R.string.storages_label),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+            )
+        }
+
+        items(storages, key = { it.id }) { storage ->
+            StorageRowCard(
+                storage = storage,
+                onClick = { onStorageClick(storage) },
+                modifier = Modifier.testTag("${tagPrefix}storage_card_${storage.id}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoritesSectionHeader(
+    onCustomizeClick: () -> Unit,
+    tagPrefix: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = stringResource(R.string.categories_label),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("${tagPrefix}favorites_header")
+        )
+        IconButton(
+            onClick = onCustomizeClick,
+            modifier = Modifier.testTag("${tagPrefix}customize_shortcuts_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = "Edit favorites",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageRowCard(
+    storage: StorageVolumeInfo,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ElevatedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = storageIcon(storage),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = storage.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = when {
+                    !storage.isLinkedSaf -> "Tap to link folder"
+                    storage.freeBytes != null -> "${FileBrowserRepository.formatCompactBytes(storage.freeBytes)} free"
+                    else -> null
+                }
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DirectoryEntriesView(
     entries: List<BrowserEntry>,
@@ -613,51 +837,150 @@ private fun DirectoryEntriesView(
     onSelectionChanged: (Set<String>) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    val itemBounds = remember(entries) { mutableStateMapOf<Int, Rect>() }
+    val density = LocalDensity.current
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
 
-    val dragModifier = Modifier.pointerInput(entries, selectedIds) {
-        var anchorIdx: Int? = null
-        var lastHoveredIdx: Int? = null
-        var baseSelection: Set<String> = emptySet()
+    val currentEntries by rememberUpdatedState(entries)
+    val currentSelectedIds by rememberUpdatedState(selectedIds)
+    val currentOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
 
-        detectDragGesturesAfterLongPress(
-            onDragStart = { offset ->
-                val hitIdx = itemBounds.entries.firstOrNull { it.value.contains(offset) }?.key
-                if (hitIdx != null && hitIdx in entries.indices) {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    anchorIdx = hitIdx
-                    lastHoveredIdx = hitIdx
-                    baseSelection = selectedIds
-                    onSelectionChanged(baseSelection + entries[hitIdx].id)
+    var autoScrollDelta by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(autoScrollDelta, viewMode) {
+        if (autoScrollDelta != 0f) {
+            while (autoScrollDelta != 0f) {
+                if (viewMode == FileViewMode.LIST) {
+                    listState.scrollBy(autoScrollDelta)
+                } else {
+                    gridState.scrollBy(autoScrollDelta)
                 }
-            },
-            onDrag = { change, _ ->
-                val startIdx = anchorIdx ?: return@detectDragGesturesAfterLongPress
-                val hitIdx = itemBounds.entries.firstOrNull { it.value.contains(change.position) }?.key
-                if (hitIdx != null && hitIdx != lastHoveredIdx) {
-                    lastHoveredIdx = hitIdx
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    val range = minOf(startIdx, hitIdx)..maxOf(startIdx, hitIdx)
-                    val rangeIds = range.map { entries[it].id }
-                    onSelectionChanged(baseSelection + rangeIds)
-                }
-            },
-            onDragEnd = {
-                anchorIdx = null
-                lastHoveredIdx = null
-            },
-            onDragCancel = {
-                anchorIdx = null
-                lastHoveredIdx = null
+                delay(16L)
             }
-        )
+        }
+    }
+
+    fun findHitIndex(pos: Offset): Int? {
+        return if (viewMode == FileViewMode.LIST) {
+            val info = listState.layoutInfo
+            val exact = info.visibleItemsInfo.firstOrNull { item ->
+                pos.y >= item.offset && pos.y <= item.offset + item.size
+            }?.index
+            if (exact != null) return exact
+            val visible = info.visibleItemsInfo
+            when {
+                visible.isEmpty() -> null
+                pos.y < visible.first().offset -> visible.first().index
+                else -> visible.last().index
+            }
+        } else {
+            val info = gridState.layoutInfo
+            val exact = info.visibleItemsInfo.firstOrNull { item ->
+                val x = item.offset.x
+                val y = item.offset.y
+                pos.x >= x && pos.x <= x + item.size.width &&
+                    pos.y >= y && pos.y <= y + item.size.height
+            }?.index
+            if (exact != null) return exact
+            // Fallback: find nearest visible item on the same row or nearest overall
+            val visible = info.visibleItemsInfo
+            if (visible.isEmpty()) return null
+            visible.minByOrNull { item ->
+                val cx = item.offset.x + item.size.width / 2f
+                val cy = item.offset.y + item.size.height / 2f
+                val dx = pos.x - cx
+                val dy = pos.y - cy
+                dx * dx + dy * dy
+            }?.index
+        }
+    }
+
+    fun viewportHeight(): Float {
+        return if (viewMode == FileViewMode.LIST) {
+            listState.layoutInfo.viewportSize.height.toFloat()
+        } else {
+            gridState.layoutInfo.viewportSize.height.toFloat()
+        }
+    }
+
+    // Never key on selectedIds or entries so selection updates never interrupt an active drag gesture.
+    val selectionGestureModifier = Modifier.pointerInput(viewMode) {
+        val edgeZonePx = with(density) { 56.dp.toPx() }
+        val maxScrollStepPx = with(density) { 18.dp.toPx() }
+
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val holdTimeoutMs = if (currentSelectedIds.isNotEmpty()) 220L else viewConfiguration.longPressTimeoutMillis
+
+            val endedEarly = withTimeoutOrNull(holdTimeoutMs) {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                    if (!change.pressed) return@withTimeoutOrNull true
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                        return@withTimeoutOrNull true
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE")
+                true
+            }
+
+            if (endedEarly != null) {
+                // Normal tap or scroll; do not consume so clickable / Lazy scroll works cleanly.
+                return@awaitEachGesture
+            }
+
+            val anchorIdx = findHitIndex(down.position)
+            val snapshot = currentEntries
+            if (anchorIdx == null || anchorIdx !in snapshot.indices) {
+                return@awaitEachGesture
+            }
+
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            val baseSelection = currentSelectedIds
+            var lastHitIdx = anchorIdx
+            currentOnSelectionChanged(baseSelection + snapshot[anchorIdx].id)
+
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null || !change.pressed) {
+                        change?.consume()
+                        break
+                    }
+                    change.consume()
+
+                    val vpHeight = viewportHeight()
+                    autoScrollDelta = when {
+                        change.position.y < edgeZonePx -> -maxScrollStepPx
+                        vpHeight > 0f && change.position.y > vpHeight - edgeZonePx -> maxScrollStepPx
+                        else -> 0f
+                    }
+
+                    val latestEntries = currentEntries
+                    val curIdx = findHitIndex(change.position)
+                    if (curIdx != null && curIdx in latestEntries.indices && curIdx != lastHitIdx) {
+                        lastHitIdx = curIdx
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val start = minOf(anchorIdx, curIdx).coerceAtLeast(0)
+                        val end = maxOf(anchorIdx, curIdx).coerceAtMost(latestEntries.lastIndex)
+                        val rangeIds = (start..end).map { latestEntries[it].id }
+                        currentOnSelectionChanged(baseSelection + rangeIds)
+                    }
+                }
+            } finally {
+                autoScrollDelta = 0f
+            }
+        }
     }
 
     if (viewMode == FileViewMode.LIST) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .then(dragModifier)
+                .then(selectionGestureModifier)
                 .testTag("file_list_view"),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -674,9 +997,6 @@ private fun DirectoryEntriesView(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            itemBounds[index] = coords.boundsInParent()
-                        }
                         .clip(RoundedCornerShape(18.dp))
                         .clickable { onEntryTap(entry) }
                         .testTag("browser_entry_${index}")
@@ -721,10 +1041,11 @@ private fun DirectoryEntriesView(
         }
     } else {
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Adaptive(minSize = 104.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .then(dragModifier)
+                .then(selectionGestureModifier)
                 .testTag("file_grid_view"),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 92.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -742,9 +1063,6 @@ private fun DirectoryEntriesView(
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            itemBounds[index] = coords.boundsInParent()
-                        }
                         .clip(RoundedCornerShape(20.dp))
                         .clickable { onEntryTap(entry) }
                         .testTag("browser_entry_${index}")
