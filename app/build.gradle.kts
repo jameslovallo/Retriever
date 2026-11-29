@@ -8,8 +8,12 @@ import java.util.Properties
 import java.util.zip.GZIPInputStream
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.testing.Test
+import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
   alias(libs.plugins.android.application)
@@ -230,6 +234,45 @@ androidComponents {
   }
 }
 
+abstract class RobolectricOfflineArgsProvider : CommandLineArgumentProvider {
+  @get:Internal
+  abstract val depsDir: DirectoryProperty
+
+  override fun asArguments(): Iterable<String> = listOf(
+    "-Drobolectric.offline=true",
+    "-Drobolectric.dependency.dir=${depsDir.get().asFile.absolutePath}"
+  )
+}
+
+val robolectricSdk29Deps by configurations.creating {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  isTransitive = false
+}
+
+val robolectricSdk34Deps by configurations.creating {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  isTransitive = false
+}
+
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+
+val prepareRobolectricDeps by tasks.registering(Sync::class) {
+  from(robolectricSdk29Deps)
+  from(robolectricSdk34Deps)
+  into(robolectricDepsDir)
+}
+
+tasks.withType<Test>().configureEach {
+  dependsOn(prepareRobolectricDeps)
+  jvmArgumentProviders.add(
+    objects.newInstance(RobolectricOfflineArgsProvider::class.java).apply {
+      depsDir.set(robolectricDepsDir)
+    }
+  )
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
@@ -294,6 +337,8 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  robolectricSdk29Deps("org.robolectric:android-all-instrumented:10-robolectric-5803371-i7")
+  robolectricSdk34Deps("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
