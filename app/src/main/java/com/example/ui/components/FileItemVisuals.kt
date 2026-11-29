@@ -2,8 +2,10 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -12,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -61,26 +64,12 @@ fun shortcutIcon(shortcut: ShortcutType): ImageVector = when (shortcut) {
 }
 
 @Composable
-fun shortcutContainerColor(shortcut: ShortcutType): Color = when (shortcut) {
-    ShortcutType.DOCUMENTS -> MaterialTheme.colorScheme.primaryContainer
-    ShortcutType.DOWNLOADS -> MaterialTheme.colorScheme.secondaryContainer
-    ShortcutType.IMAGES -> MaterialTheme.colorScheme.surfaceContainerHighest
-    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.surfaceContainerHighest
-    ShortcutType.AUDIO -> MaterialTheme.colorScheme.secondaryContainer
-    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.primaryContainer
-    ShortcutType.RECENT -> MaterialTheme.colorScheme.tertiaryContainer
-}
+fun shortcutContainerColor(shortcut: ShortcutType): Color =
+    MaterialTheme.colorScheme.surfaceContainerHighest
 
 @Composable
-fun shortcutContentColor(shortcut: ShortcutType): Color = when (shortcut) {
-    ShortcutType.DOCUMENTS -> MaterialTheme.colorScheme.onPrimaryContainer
-    ShortcutType.DOWNLOADS -> MaterialTheme.colorScheme.onSecondaryContainer
-    ShortcutType.IMAGES -> MaterialTheme.colorScheme.onSurfaceVariant
-    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.onSurfaceVariant
-    ShortcutType.AUDIO -> MaterialTheme.colorScheme.onSecondaryContainer
-    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.onPrimaryContainer
-    ShortcutType.RECENT -> MaterialTheme.colorScheme.onTertiaryContainer
-}
+fun shortcutContentColor(shortcut: ShortcutType): Color =
+    MaterialTheme.colorScheme.onSurfaceVariant
 
 @Composable
 fun storageIcon(storage: StorageVolumeInfo): ImageVector = when (storage.kind) {
@@ -99,6 +88,7 @@ fun FileThumbnailBox(
     thumbnailManager: ThumbnailManager,
     size: Dp,
     cornerRadius: Dp = 14.dp,
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val thumb by produceState<ImageBitmap?>(
@@ -112,53 +102,84 @@ fun FileThumbnailBox(
     }
 
     val shape = RoundedCornerShape(cornerRadius)
-    val bgColor = when {
-        entry.isDirectory -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        thumb != null -> MaterialTheme.colorScheme.surfaceContainerHighest
-        entry.isZipArchive -> MaterialTheme.colorScheme.tertiaryContainer
-        entry.mimeType == "application/pdf" || entry.extension == "pdf" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    val loaded = thumb
+    val bgColor = if (loaded != null) {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    } else {
+        Color.Transparent
     }
 
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(bgColor),
-        contentAlignment = Alignment.Center
-    ) {
-        val loaded = thumb
-        if (loaded != null) {
-            Image(
-                bitmap = loaded,
-                contentDescription = entry.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (entry.mimeType.startsWith("video/")) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.56f),
-                    shape = CircleShape,
-                    modifier = Modifier.size((size * 0.36f).coerceIn(18.dp, 32.dp))
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.padding(2.dp)
+    Box(modifier = modifier.size(size)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(bgColor)
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = shape
                         )
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (loaded != null) {
+                Image(
+                    bitmap = loaded,
+                    contentDescription = entry.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (entry.mimeType.startsWith("video/")) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.56f),
+                        shape = CircleShape,
+                        modifier = Modifier.size((size * 0.36f).coerceIn(18.dp, 32.dp))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.padding(2.dp)
+                            )
+                        }
                     }
                 }
+            } else {
+                val (icon, tint) = fallbackFileIconAndTint(entry)
+                Icon(
+                    imageVector = icon,
+                    contentDescription = entry.name,
+                    tint = tint,
+                    modifier = Modifier.size((size * 0.68f).coerceIn(26.dp, 50.dp))
+                )
             }
-        } else {
-            val (icon, tint) = fallbackFileIconAndTint(entry)
-            Icon(
-                imageVector = icon,
-                contentDescription = entry.name,
-                tint = tint,
-                modifier = Modifier.size((size * 0.52f).coerceIn(22.dp, 42.dp))
-            )
+        }
+
+        if (isSelected) {
+            val badgeSize = (size * 0.32f).coerceIn(18.dp, 22.dp)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = CircleShape,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 3.dp, y = (-3).dp)
+                    .size(badgeSize)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
