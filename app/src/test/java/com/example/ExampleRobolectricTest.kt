@@ -2,7 +2,6 @@ package com.example
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,13 +11,23 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.example.files.FileBrowserRepository
+import com.example.files.LocalStorageEngine
+import com.example.model.BrowserEntry
+import com.example.model.FileSortField
 import com.example.model.RcloneProviderCatalog
+import com.example.model.RenameToken
+import com.example.model.ShortcutType
+import com.example.model.SortConfig
+import com.example.model.StorageKind
+import com.example.rclone.LocalTunnelProxy
+import com.example.rclone.RcloneEngine
 import com.example.saf.RoverDocumentsProvider
-import com.example.share.ShareToPickerActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +36,10 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = RoverApplication::class)
@@ -44,10 +57,14 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun permissionsGateShownUntilGrantedThenShowsFilesPrimaryTabAndRemotesTab() {
+    @Config(sdk = [29])
+    fun permissionsGateShownUntilGrantedThenShowsBottomNavAndCustomFilesHome() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val shadowApp = shadowOf(app)
-        shadowApp.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowApp.denyPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             composeRule.waitForIdle()
@@ -55,15 +72,24 @@ class ExampleRobolectricTest {
                 .performScrollTo()
                 .assertIsDisplayed()
 
-            shadowApp.grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            shadowApp.grantPermissions(
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            )
             scenario.recreate()
             composeRule.waitForIdle()
 
-            // Primary page in pager is the "Files" tab
-            composeRule.onNodeWithTag("files_tab_page").assertIsDisplayed()
-            composeRule.onNodeWithTag("open_system_files_button").assertIsDisplayed()
+            // Bottom navigation bar & custom Files Home screen
+            composeRule.onNodeWithTag("tab_files").assertIsDisplayed()
+            composeRule.onNodeWithTag("tab_remotes").assertIsDisplayed()
+            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
+            composeRule.onNodeWithTag("shortcut_card_documents").assertIsDisplayed()
+            composeRule.onNodeWithTag("shortcut_card_downloads").assertIsDisplayed()
+            composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
+            composeRule.onNodeWithTag("shortcut_card_videos").assertIsDisplayed()
+            composeRule.onNodeWithTag("storage_card_internal").assertIsDisplayed()
 
-            // Switching to "Remotes" tab reveals the storage providers grid
+            // Switching to Remotes tab reveals providers grid
             composeRule.onNodeWithTag("tab_remotes").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
@@ -100,7 +126,6 @@ class ExampleRobolectricTest {
         )
         assertTrue(second.isSuccess)
 
-        // Verify SAF DocumentsProvider exposes both accounts as distinct roots
         val providerInfo = ProviderInfo().apply {
             authority = "${app.packageName}.documents"
             readPermission = Manifest.permission.MANAGE_DOCUMENTS
@@ -108,9 +133,9 @@ class ExampleRobolectricTest {
             exported = true
             grantUriPermissions = true
         }
-        val controller = Robolectric.buildContentProvider(RoverDocumentsProvider::class.java)
+        val safProvider = Robolectric.buildContentProvider(RoverDocumentsProvider::class.java)
             .create(providerInfo)
-        val safProvider = controller.get()
+            .get()
 
         safProvider.queryRoots(null).use { cursor ->
             assertEquals(2, cursor.count)
@@ -123,7 +148,6 @@ class ExampleRobolectricTest {
             assertTrue(titles.contains("Work Drive"))
         }
 
-        // Verify creating and querying a document in Personal Drive
         val rootDocId = "${first.getOrThrow().id}:"
         val createdDocId = safProvider.createDocument(rootDocId, "text/plain", "notes.txt")
         assertNotNull(createdDocId)
@@ -140,7 +164,6 @@ class ExampleRobolectricTest {
             assertTrue(flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0)
         }
 
-        // Verify copying notes.txt to the second mounted account ("Work Drive")
         val workRootDocId = "${second.getOrThrow().id}:"
         val copiedDocId = safProvider.copyDocument(createdDocId, workRootDocId)
         assertNotNull(copiedDocId)
@@ -150,42 +173,22 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun shareIntentLaunchesStandardSystemCreateDocumentPicker() {
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "Hello from another app")
-            putExtra(Intent.EXTRA_SUBJECT, "ClipNote")
-        }
-        val activity = Robolectric.buildActivity(ShareToPickerActivity::class.java, sendIntent)
-            .create()
-            .get()
-
-        val startedIntent = shadowOf(activity).nextStartedActivity
-        assertNotNull(startedIntent)
-        assertEquals(Intent.ACTION_CREATE_DOCUMENT, startedIntent.action)
-        assertEquals("text/plain", startedIntent.type)
-        assertEquals("ClipNote.txt", startedIntent.getStringExtra(Intent.EXTRA_TITLE))
-    }
-
-    @Test
     fun rcloneAuthUrlExtractorSkipsRedirectNoticeAndCapturesAuthEndpoint() {
         val redirectNotice =
             "2026/11/28 16:03:40 NOTICE: Make sure your Redirect URL is set to \"http://127.0.0.1:53682/\" in your custom config."
         val authLinkLine =
             "2026/11/28 16:03:40 NOTICE: If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth?state=abc_123-XYZ"
 
-        org.junit.Assert.assertNull(
-            com.example.rclone.RcloneEngine.extractAuthorizeLaunchUrl(redirectNotice)
-        )
+        assertNull(RcloneEngine.extractAuthorizeLaunchUrl(redirectNotice))
         assertEquals(
             "http://127.0.0.1:53682/auth?state=abc_123-XYZ",
-            com.example.rclone.RcloneEngine.extractAuthorizeLaunchUrl(authLinkLine)
+            RcloneEngine.extractAuthorizeLaunchUrl(authLinkLine)
         )
     }
 
     @Test
     fun localTunnelProxyRelaysConnectTraffic() {
-        val echoServer = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val echoServer = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val echoThread = Thread {
             echoServer.accept().use { sock ->
                 val buf = ByteArray(64)
@@ -197,10 +200,10 @@ class ExampleRobolectricTest {
             }
         }.apply { isDaemon = true; start() }
 
-        val proxy = com.example.rclone.LocalTunnelProxy()
+        val proxy = LocalTunnelProxy()
         try {
             val proxyPort = proxy.ensureStarted()
-            java.net.Socket("127.0.0.1", proxyPort).use { client ->
+            Socket("127.0.0.1", proxyPort).use { client ->
                 client.soTimeout = 5_000
                 val out = client.getOutputStream()
                 val input = client.getInputStream()
@@ -229,50 +232,121 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun systemFileManagerLauncherResolvesDocumentsUiFilesActivity() {
+    fun localStorageEngineRespectsNoMediaArchivesAndExtracts() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
-        val shadowPm = shadowOf(app.packageManager)
-        val component = android.content.ComponentName(
-            "com.google.android.documentsui",
-            "com.android.documentsui.files.FilesActivity"
-        )
-        shadowPm.addActivityIfNotPresent(component)
-        val launcherFilter = android.content.IntentFilter(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
+        val tempRoot = File(app.cacheDir, "engine_test_${System.currentTimeMillis()}").apply {
+            deleteRecursively()
+            mkdirs()
         }
-        shadowPm.addIntentFilterForActivity(component, launcherFilter)
+        try {
+            val engine = LocalStorageEngine(app, internalRootOverride = tempRoot)
+            val storages = engine.listLocalStorages()
+            assertEquals(1, storages.size)
+            assertEquals(StorageKind.INTERNAL, storages.first().kind)
+            assertEquals("Internal storage", storages.first().name)
 
-        val resolved = com.example.saf.SystemFileManagerLauncher.resolveSystemFileManagerTarget(app)
-        assertNotNull(resolved)
-        assertEquals("com.google.android.documentsui", resolved!!.packageName)
-        assertEquals("com.android.documentsui.files.FilesActivity", resolved.activityClassName)
+            val visibleDir = File(tempRoot, "DCIM").apply { mkdirs() }
+            val visiblePhoto = File(visibleDir, "vacation.jpg").apply { writeText("jpg-bytes") }
+            val hiddenDir = File(visibleDir, "Private").apply { mkdirs() }
+            File(hiddenDir, ".nomedia").writeText("")
+            File(hiddenDir, "hidden.jpg").writeText("hidden-bytes")
+
+            val images = engine.scanCategoryInternal(ShortcutType.IMAGES)
+            assertEquals(listOf("vacation.jpg"), images.map { it.name })
+
+            // Folder creation, rename, archive and extract
+            val createdFolder = engine.createFolder(tempRoot, "WorkDocs").getOrThrow()
+            assertTrue(createdFolder.isDirectory)
+
+            val renamedPhoto = engine.renameFile(visiblePhoto, "beach.jpg").getOrThrow()
+            assertEquals("beach.jpg", renamedPhoto.name)
+
+            val zipFile = File(tempRoot, "bundle.zip")
+            val archivedCount = engine.createZipArchive(listOf(renamedPhoto), zipFile).getOrThrow()
+            assertEquals(1, archivedCount)
+            assertTrue(zipFile.exists() && zipFile.length() > 0L)
+
+            val extractedDir = File(tempRoot, "extracted")
+            val extractedCount = engine.extractZipArchive(zipFile, extractedDir).getOrThrow()
+            assertEquals(1, extractedCount)
+            assertTrue(File(extractedDir, "beach.jpg").exists())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 
     @Test
-    fun safArchiveToolsCompressesMultiplePickedFilesToZip(): Unit = runBlocking {
+    fun fileBrowserRepositorySortsFoldersFirstAndBuildsBatchRenamePreview() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
-        val srcDir = java.io.File(app.cacheDir, "zip_test_src").apply { mkdirs() }
-        val fileA = java.io.File(srcDir, "alpha.txt").apply { writeText("hello alpha") }
-        val fileB = java.io.File(srcDir, "beta.txt").apply { writeText("hello beta") }
-        val outZip = java.io.File(srcDir, "bundle.zip")
+        val repo = app.fileBrowserRepository
 
-        val result = com.example.saf.SafArchiveTools.createZipFromUris(
-            context = app,
-            sourceUris = listOf(android.net.Uri.fromFile(fileA), android.net.Uri.fromFile(fileB)),
-            destinationZipUri = android.net.Uri.fromFile(outZip)
+        val entries = listOf(
+            BrowserEntry(
+                id = "f1",
+                name = "alpha.jpg",
+                path = "/storage/emulated/0/Trips/alpha.jpg",
+                isDirectory = false,
+                sizeBytes = 2048L,
+                createdAtMs = 1_700_000_000_000L,
+                lastModifiedMs = 1_700_000_000_000L,
+                lastAccessedMs = 1_700_000_000_000L,
+                mimeType = "image/jpeg",
+                extension = "jpg",
+                storageId = "internal",
+                storageKind = StorageKind.INTERNAL
+            ),
+            BrowserEntry(
+                id = "d1",
+                name = "ZetaFolder",
+                path = "/storage/emulated/0/Trips/ZetaFolder",
+                isDirectory = true,
+                sizeBytes = 0L,
+                createdAtMs = 1_700_000_500_000L,
+                lastModifiedMs = 1_700_000_500_000L,
+                lastAccessedMs = 1_700_000_500_000L,
+                mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
+                extension = "",
+                storageId = "internal",
+                storageKind = StorageKind.INTERNAL
+            ),
+            BrowserEntry(
+                id = "f2",
+                name = "beta.jpg",
+                path = "/storage/emulated/0/Trips/beta.jpg",
+                isDirectory = false,
+                sizeBytes = 4096L,
+                createdAtMs = 1_700_100_000_000L,
+                lastModifiedMs = 1_700_100_000_000L,
+                lastAccessedMs = 1_700_100_000_000L,
+                mimeType = "image/jpeg",
+                extension = "jpg",
+                storageId = "internal",
+                storageKind = StorageKind.INTERNAL
+            )
         )
-        assertTrue(result.isSuccess)
-        assertEquals(2, result.getOrNull())
-        assertTrue(outZip.exists() && outZip.length() > 0L)
 
-        val entryNames = mutableListOf<String>()
-        java.util.zip.ZipInputStream(outZip.inputStream()).use { zis ->
-            var e = zis.nextEntry
-            while (e != null) {
-                entryNames.add(e.name)
-                e = zis.nextEntry
-            }
-        }
-        assertEquals(listOf("alpha.txt", "beta.txt"), entryNames)
+        val sortedDescSize = repo.sortEntries(
+            entries = entries,
+            sortConfig = SortConfig(FileSortField.SIZE, ascending = false),
+            foldersFirst = true
+        )
+        assertEquals(listOf("ZetaFolder", "beta.jpg", "alpha.jpg"), sortedDescSize.map { it.name })
+
+        val filesOnly = entries.filter { !it.isDirectory }
+        val renamed = FileBrowserRepository.buildBatchRenamePreview(
+            entries = filesOnly,
+            tokens = listOf(
+                RenameToken.FolderName,
+                RenameToken.CustomText("-"),
+                RenameToken.Counter(startAt = 1, padding = 2)
+            )
+        )
+        assertEquals(listOf("Trips-01.jpg", "Trips-02.jpg"), renamed)
+
+        val deduped = FileBrowserRepository.buildBatchRenamePreview(
+            entries = filesOnly,
+            tokens = listOf(RenameToken.CustomText("Same"))
+        )
+        assertEquals(listOf("Same.jpg", "Same (2).jpg"), deduped)
     }
 }

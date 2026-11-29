@@ -1,0 +1,195 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SdStorage
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.files.FileBrowserRepository
+import com.example.files.ThumbnailManager
+import com.example.model.BrowserEntry
+import com.example.model.RcloneProviderCatalog
+import com.example.model.ShortcutType
+import com.example.model.StorageKind
+import com.example.model.StorageVolumeInfo
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+fun shortcutIcon(shortcut: ShortcutType): ImageVector = when (shortcut) {
+    ShortcutType.DOCUMENTS -> Icons.Rounded.Description
+    ShortcutType.DOWNLOADS -> Icons.Rounded.Download
+    ShortcutType.IMAGES -> Icons.Rounded.Image
+    ShortcutType.VIDEOS -> Icons.Rounded.Movie
+    ShortcutType.AUDIO -> Icons.Rounded.AudioFile
+    ShortcutType.ARCHIVES -> Icons.Rounded.Archive
+    ShortcutType.RECENT -> Icons.Rounded.History
+}
+
+@Composable
+fun shortcutContainerColor(shortcut: ShortcutType): Color = when (shortcut) {
+    ShortcutType.DOCUMENTS -> MaterialTheme.colorScheme.primaryContainer
+    ShortcutType.DOWNLOADS -> MaterialTheme.colorScheme.secondaryContainer
+    ShortcutType.IMAGES -> MaterialTheme.colorScheme.tertiaryContainer
+    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
+    ShortcutType.AUDIO -> MaterialTheme.colorScheme.secondaryContainer
+    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.primaryContainer
+    ShortcutType.RECENT -> MaterialTheme.colorScheme.tertiaryContainer
+}
+
+@Composable
+fun shortcutContentColor(shortcut: ShortcutType): Color = when (shortcut) {
+    ShortcutType.DOCUMENTS -> MaterialTheme.colorScheme.onPrimaryContainer
+    ShortcutType.DOWNLOADS -> MaterialTheme.colorScheme.onSecondaryContainer
+    ShortcutType.IMAGES -> MaterialTheme.colorScheme.onTertiaryContainer
+    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.onErrorContainer
+    ShortcutType.AUDIO -> MaterialTheme.colorScheme.onSecondaryContainer
+    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.onPrimaryContainer
+    ShortcutType.RECENT -> MaterialTheme.colorScheme.onTertiaryContainer
+}
+
+@Composable
+fun storageIcon(storage: StorageVolumeInfo): ImageVector = when (storage.kind) {
+    StorageKind.INTERNAL -> Icons.Rounded.PhoneAndroid
+    StorageKind.EXTERNAL -> Icons.Rounded.SdStorage
+    StorageKind.REMOTE -> {
+        storage.providerId?.let { RcloneProviderCatalog.findById(it) }?.let { iconForProvider(it) }
+            ?: Icons.Rounded.CloudQueue
+    }
+}
+
+@Composable
+fun FileThumbnailBox(
+    entry: BrowserEntry,
+    thumbnailManager: ThumbnailManager,
+    size: Dp,
+    cornerRadius: Dp = 14.dp,
+    modifier: Modifier = Modifier
+) {
+    val thumb by produceState<ImageBitmap?>(
+        initialValue = thumbnailManager.getMemoryCached(entry),
+        key1 = entry.id,
+        key2 = entry.lastModifiedMs
+    ) {
+        if (value == null && entry.supportsThumbnail) {
+            value = thumbnailManager.loadThumbnail(entry)
+        }
+    }
+
+    val shape = RoundedCornerShape(cornerRadius)
+    val bgColor = when {
+        entry.isDirectory -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        thumb != null -> MaterialTheme.colorScheme.surfaceContainerHighest
+        entry.isZipArchive -> MaterialTheme.colorScheme.tertiaryContainer
+        entry.mimeType == "application/pdf" || entry.extension == "pdf" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        val loaded = thumb
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = entry.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (entry.mimeType.startsWith("video/")) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.56f),
+                    shape = CircleShape,
+                    modifier = Modifier.size((size * 0.36f).coerceIn(18.dp, 32.dp))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.padding(2.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            val (icon, tint) = fallbackFileIconAndTint(entry)
+            Icon(
+                imageVector = icon,
+                contentDescription = entry.name,
+                tint = tint,
+                modifier = Modifier.size((size * 0.52f).coerceIn(22.dp, 42.dp))
+            )
+        }
+    }
+}
+
+@Composable
+private fun fallbackFileIconAndTint(entry: BrowserEntry): Pair<ImageVector, Color> {
+    if (entry.isDirectory) {
+        return Icons.Rounded.Folder to MaterialTheme.colorScheme.primary
+    }
+    val mime = entry.mimeType.lowercase()
+    val ext = entry.extension.lowercase()
+    return when {
+        mime.startsWith("image/") -> Icons.Rounded.Image to MaterialTheme.colorScheme.tertiary
+        mime.startsWith("video/") -> Icons.Rounded.Movie to MaterialTheme.colorScheme.error
+        mime.startsWith("audio/") -> Icons.Rounded.AudioFile to MaterialTheme.colorScheme.secondary
+        mime == "application/pdf" || ext == "pdf" -> Icons.Rounded.PictureAsPdf to MaterialTheme.colorScheme.error
+        entry.isZipArchive || ext in setOf("tar", "gz", "7z", "rar") -> Icons.Rounded.FolderZip to MaterialTheme.colorScheme.tertiary
+        mime.startsWith("text/") || ext in setOf("doc", "docx", "txt", "md", "csv") ->
+            Icons.Rounded.Description to MaterialTheme.colorScheme.primary
+        else -> Icons.AutoMirrored.Rounded.InsertDriveFile to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
+
+fun formatCompactMeta(entry: BrowserEntry): String {
+    return if (entry.isDirectory) {
+        entry.childCount?.let { "$it" } ?: "Folder"
+    } else {
+        FileBrowserRepository.formatCompactBytes(entry.sizeBytes)
+    }
+}
+
+fun formatShortDate(ms: Long): String {
+    if (ms <= 0L) return ""
+    return DateFormat.getDateInstance(DateFormat.SHORT).format(Date(ms))
+}

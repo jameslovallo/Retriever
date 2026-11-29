@@ -1,38 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Rover</string>
-    <string name="share_save_action_label">Save in System Picker</string>
 
     <!-- Permissions Gate -->
-    <string name="permissions_title">Allow Rover to sync</string>
-    <string name="permissions_subtitle">Rover extends Android\'s native file picker with rclone cloud volumes. Grant notification access so active file transfers and background syncs can report progress reliably.</string>
-    <string name="permissions_grant_cta">Grant Permissions</string>
-    <string name="permissions_settings_cta">Open App Settings</string>
-    <string name="permissions_status_granted">Granted</string>
+    <string name="permissions_title">Allow storage &amp; sync</string>
+    <string name="permissions_subtitle">Rover needs storage access to browse and organize your files, plus notifications for remote transfers.</string>
+    <string name="permissions_grant_cta">Continue</string>
+    <string name="permissions_grant_files_cta">Allow All Files Access</string>
+    <string name="permissions_settings_cta">Open Settings</string>
+    <string name="permissions_status_granted">Ready</string>
     <string name="permissions_status_required">Required</string>
-    <string name="permissions_status_active">System Ready</string>
 
-    <!-- Home & Pager Tabs -->
-    <string name="home_subtitle">Native File Manager Extension</string>
+    <!-- Navigation & Browser -->
     <string name="tab_files_label">Files</string>
     <string name="tab_remotes_label">Remotes</string>
-    <string name="open_system_files">Open System Files</string>
-    <string name="open_native_picker">Open File Picker</string>
-    <string name="system_files_card_title">System File Manager</string>
-    <string name="system_files_card_subtitle">Uses Android\'s native DocumentsUI explorer directly so you can browse, copy, move, and manage files across local storage and your mounted cloud drives.</string>
-    <string name="auto_open_files_title">Open System Files automatically</string>
-    <string name="auto_open_files_subtitle">Launch the built-in file manager right when Rover opens; press Back anytime to switch to Remotes.</string>
-    <string name="mounted_volumes_title">Mounted Volumes</string>
-    <string name="mounted_volumes_empty_title">No volumes mounted yet</string>
-    <string name="mounted_volumes_empty_desc">Switch to the Remotes tab or tap below to authenticate an rclone cloud provider and mount it into Android\'s system file manager.</string>
-    <string name="providers_title">Rclone Storage Providers</string>
-    <string name="search_providers_hint">Search providers, S3, Drive, WebDAV…</string>
-    <string name="add_another_account">Add another account</string>
+    <string name="internal_storage_label">Internal storage</string>
+    <string name="categories_label">Categories</string>
+    <string name="storages_label">Storage</string>
+    <string name="mounted_volumes_title">Mounted</string>
+    <string name="mounted_volumes_empty_title">No remotes yet</string>
+    <string name="mounted_volumes_empty_desc">Tap a provider below to mount it.</string>
+    <string name="providers_title">Add Remote</string>
+    <string name="search_providers_hint">Search providers…</string>
 
-    <!-- Share / System Picker -->
-    <string name="share_saving_complete">Saved to system picker destination</string>
-    <string name="share_saving_failed">Could not save shared file</string>
-    <string name="share_nothing_to_save">No shareable content found</string>
-    <string name="sync_channel_name">Rover Cloud Transfers</string>
-    <string name="sync_channel_desc">Shows progress when Rover syncs or saves files through the native file picker.</string>
+    <!-- Sync Notification Channel -->
+    <string name="sync_channel_name">Rover Transfers</string>
+    <string name="sync_channel_desc">Shows progress during remote file transfers.</string>
 </resources>

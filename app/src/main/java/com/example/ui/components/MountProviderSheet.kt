@@ -76,7 +76,7 @@ fun MountProviderSheet(
     onAccountLabelChange: (String) -> Unit,
     onConfirmMount: () -> Unit,
     onAddAnotherAccount: (RcloneProvider) -> Unit,
-    onOpenNativePicker: () -> Unit
+    onBrowseVolume: () -> Unit
 ) {
     val provider = state.provider ?: return
     val context = LocalContext.current
@@ -137,9 +137,9 @@ fun MountProviderSheet(
                         )
                         Text(
                             text = when {
-                                state.mountedSuccessVolume != null -> "Mounted to System File Picker"
-                                state.step == 1 -> "Step 1 of 2 • Authenticate"
-                                else -> "Step 2 of 2 • Give a Unique Name"
+                                state.mountedSuccessVolume != null -> "Mounted"
+                                state.step == 1 -> "Step 1 of 2 • Sign in"
+                                else -> "Step 2 of 2 • Name"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -168,7 +168,7 @@ fun MountProviderSheet(
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = "$existingAccountCount ${provider.displayName} account(s) already mounted. Authenticate another account and give it a unique volume name.",
+                            text = "$existingAccountCount mounted. Give this account a unique name.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
@@ -185,7 +185,7 @@ fun MountProviderSheet(
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -197,16 +197,11 @@ fun MountProviderSheet(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "\"${mounted.volumeName}\" is live!",
+                                text = "\"${mounted.volumeName}\" ready",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
-                        Text(
-                            text = "This volume now appears in Android's native file picker and system save dialogs.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
                     }
                 }
 
@@ -224,12 +219,12 @@ fun MountProviderSheet(
                     ) {
                         Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Add 2nd Account")
+                        Text("Add Account")
                     }
                     Button(
                         onClick = {
                             onDismiss()
-                            onOpenNativePicker()
+                            onBrowseVolume()
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -239,7 +234,7 @@ fun MountProviderSheet(
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Open Picker")
+                        Text("Browse")
                     }
                 }
             } else if (state.step == 1) {
@@ -339,7 +334,7 @@ fun MountProviderSheet(
                     // Credentials / Keys / Overlay / Path fields
                     if (provider.fields.isEmpty()) {
                         Text(
-                            text = "${provider.displayName} is ready to mount directly into the native file picker.",
+                            text = "${provider.displayName} is ready to mount.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -377,29 +372,23 @@ fun MountProviderSheet(
                         .testTag("continue_to_name_button"),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Text("Continue to Name Volume")
+                    Text("Next")
                 }
             } else {
                 // Step 2: Unique Volume Name
-                Text(
-                    text = "Give this authenticated volume a unique name. This name appears in Android's native file picker sidebar.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
                 OutlinedTextField(
                     value = state.volumeName,
                     onValueChange = onVolumeNameChange,
-                    label = { Text("Unique Volume Name") },
-                    placeholder = { Text("e.g., ${provider.displayName} (Work)") },
+                    label = { Text("Volume Name") },
+                    placeholder = { Text("${provider.displayName} (Work)") },
                     isError = !state.isNameUnique || state.volumeName.isBlank(),
                     supportingText = {
                         if (state.volumeName.isBlank()) {
-                            Text("Volume name is required")
+                            Text("Required")
                         } else if (!state.isNameUnique) {
-                            Text("Name already used by another mounted volume")
+                            Text("Already in use")
                         } else {
-                            Text("Unique name available")
+                            Text("Available")
                         }
                     },
                     singleLine = true,
@@ -412,8 +401,8 @@ fun MountProviderSheet(
                 OutlinedTextField(
                     value = state.accountLabel,
                     onValueChange = onAccountLabelChange,
-                    label = { Text("Account Label (Optional)") },
-                    placeholder = { Text("e.g., personal@gmail.com or Work Team") },
+                    label = { Text("Account (Optional)") },
+                    placeholder = { Text("work@example.com") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
@@ -450,9 +439,9 @@ fun MountProviderSheet(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(Modifier.size(10.dp))
-                        Text("Mounting to File Picker…")
+                        Text("Mounting…")
                     } else {
-                        Text("Mount to Native File Picker")
+                        Text("Mount Storage")
                     }
                 }
             }

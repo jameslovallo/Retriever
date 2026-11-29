@@ -8,19 +8,28 @@ import androidx.lifecycle.viewModelScope
 import com.example.RoverApplication
 import com.example.data.RemoteRepository
 import com.example.data.RoverPreferences
+import com.example.files.FileBrowserRepository
+import com.example.files.ThumbnailManager
+import com.example.model.BrowserEntry
+import com.example.model.BrowserLocation
+import com.example.model.FileSortField
+import com.example.model.FileViewMode
 import com.example.model.MountedRemote
+import com.example.model.ProviderAuthType
 import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
 import com.example.model.RcloneProviderCatalog
+import com.example.model.RenameToken
+import com.example.model.ShortcutType
+import com.example.model.SortConfig
+import com.example.model.StorageKind
+import com.example.model.StorageVolumeInfo
 import com.example.rclone.RcloneRuntimeInfo
-import com.example.saf.SafArchiveTools
-import com.example.saf.SystemFileManagerLauncher
 import com.example.sync.RoverSyncService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -28,7 +37,7 @@ import kotlinx.coroutines.launch
 
 data class AuthFlowState(
     val provider: RcloneProvider? = null,
-    val step: Int = 1, // 1 = Authenticate, 2 = Name Volume
+    val step: Int = 1,
     val fieldValues: Map<String, String> = emptyMap(),
     val oauthTokenJson: String = "",
     val isAuthorizingBrowser: Boolean = false,
@@ -40,6 +49,31 @@ data class AuthFlowState(
     val mountedSuccessVolume: MountedRemote? = null
 )
 
+data class FileBrowserState(
+    val location: BrowserLocation = BrowserLocation.Home,
+    val shortcuts: List<ShortcutType> = ShortcutType.DEFAULT_SHORTCUTS,
+    val storages: List<StorageVolumeInfo> = emptyList(),
+    val entries: List<BrowserEntry> = emptyList(),
+    val isLoading: Boolean = false,
+    val viewMode: FileViewMode = FileViewMode.LIST,
+    val sortConfig: SortConfig = SortConfig(),
+    val selectedIds: Set<String> = emptySet(),
+    val isBusy: Boolean = false
+) {
+    val selectedEntries: List<BrowserEntry>
+        get() = entries.filter { it.id in selectedIds }
+
+    val title: String
+        get() = when (val loc = location) {
+            is BrowserLocation.Home -> "Files"
+            is BrowserLocation.Category -> loc.shortcut.label
+            is BrowserLocation.Directory -> {
+                if (loc.relativePath.isBlank()) loc.storage.name
+                else loc.relativePath.trimEnd('/').substringAfterLast('/')
+            }
+        }
+}
+
 data class RoverUiState(
     val searchQuery: String = "",
     val selectedCategory: ProviderCategory? = null,
@@ -49,13 +83,15 @@ data class RoverUiState(
     val authFlow: AuthFlowState = AuthFlowState(),
     val managingVolume: MountedRemote? = null,
     val statusMessage: String? = null,
-    val autoOpenFilesOnLaunch: Boolean? = null,
-    val isArchiveBusy: Boolean = false
+    val browser: FileBrowserState = FileBrowserState()
 )
 
 class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository: RemoteRepository = (application as RoverApplication).repository
+    private val app = application as RoverApplication
+    private val repository: RemoteRepository = app.repository
+    val fileBrowserRepository: FileBrowserRepository = app.fileBrowserRepository
+    val thumbnailManager: ThumbnailManager = app.thumbnailManager
     private val preferences = RoverPreferences(application)
 
     private val _searchQuery = MutableStateFlow("")
@@ -65,35 +101,55 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _authFlow = MutableStateFlow(AuthFlowState())
     private val _managingVolumeId = MutableStateFlow<String?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
-    private val _isArchiveBusy = MutableStateFlow(false)
+
+    private val _location = MutableStateFlow<BrowserLocation>(BrowserLocation.Home)
+    private val _entries = MutableStateFlow<List<BrowserEntry>>(emptyList())
+    private val _isLoadingEntries = MutableStateFlow(false)
+    private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _isFileBusy = MutableStateFlow(false)
 
     private var oauthJob: Job? = null
+    private var loadJob: Job? = null
 
-    val uiState: StateFlow<RoverUiState> = combine(
+    private val browserCoreFlow = combine(
+        _location,
+        preferences.homeShortcuts,
+        repository.observeMountedRemotes(),
+        _entries,
+        _isLoadingEntries
+    ) { loc, shortcuts, remotes, entries, loading ->
+        Triple(loc, shortcuts, fileBrowserRepository.listStorages(remotes)) to (entries to loading)
+    }
+
+    private val browserUiFlow = combine(
+        browserCoreFlow,
+        preferences.viewMode,
+        preferences.sortConfig,
+        _selectedIds,
+        _isFileBusy
+    ) { core, viewMode, sortCfg, selected, busy ->
+        val (loc, shortcuts, storages) = core.first
+        val (entries, loading) = core.second
+        FileBrowserState(
+            location = loc,
+            shortcuts = shortcuts,
+            storages = storages,
+            entries = entries,
+            isLoading = loading,
+            viewMode = viewMode,
+            sortConfig = sortCfg,
+            selectedIds = selected,
+            isBusy = busy
+        )
+    }
+
+    private val remotesUiFlow = combine(
         _searchQuery,
         _selectedCategory,
         _allProviders,
         repository.observeMountedRemotes(),
-        _runtimeInfo,
-        _authFlow,
-        _managingVolumeId,
-        _statusMessage,
-        preferences.autoOpenFilesOnLaunch,
-        _isArchiveBusy
-    ) { values ->
-        val query = values[0] as String
-        val category = values[1] as ProviderCategory?
-        @Suppress("UNCHECKED_CAST")
-        val all = values[2] as List<RcloneProvider>
-        @Suppress("UNCHECKED_CAST")
-        val remotes = values[3] as List<MountedRemote>
-        val runtime = values[4] as RcloneRuntimeInfo
-        val auth = values[5] as AuthFlowState
-        val managingId = values[6] as String?
-        val msg = values[7] as String?
-        val autoOpen = values[8] as Boolean
-        val archiveBusy = values[9] as Boolean
-
+        _runtimeInfo
+    ) { query, category, all, remotes, runtime ->
         val filtered = all.filter { provider ->
             val matchesCat = category == null || provider.category == category
             val matchesQuery = query.isBlank() ||
@@ -102,23 +158,38 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 provider.subtitle.contains(query, ignoreCase = true)
             matchesCat && matchesQuery
         }
+        Triple(query, category, filtered) to (remotes to runtime)
+    }
 
+    val uiState: StateFlow<RoverUiState> = combine(
+        remotesUiFlow,
+        _authFlow,
+        _managingVolumeId,
+        _statusMessage,
+        browserUiFlow
+    ) { remCore, auth, managingId, msg, browser ->
+        val (query, category, filteredProviders) = remCore.first
+        val (remotes, runtime) = remCore.second
         RoverUiState(
             searchQuery = query,
             selectedCategory = category,
-            providers = filtered,
+            providers = filteredProviders,
             mountedRemotes = remotes,
             runtimeInfo = runtime,
             authFlow = auth,
             managingVolume = remotes.firstOrNull { it.id == managingId },
             statusMessage = msg,
-            autoOpenFilesOnLaunch = autoOpen,
-            isArchiveBusy = archiveBusy
+            browser = browser
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = RoverUiState(runtimeInfo = repository.getRuntimeInfo())
+        initialValue = RoverUiState(
+            runtimeInfo = repository.getRuntimeInfo(),
+            browser = FileBrowserState(
+                storages = fileBrowserRepository.listStorages(emptyList())
+            )
+        )
     )
 
     init {
@@ -135,6 +206,315 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- File Browser Navigation & Listing ---
+
+    fun openHome() {
+        _selectedIds.value = emptySet()
+        _location.value = BrowserLocation.Home
+        _entries.value = emptyList()
+    }
+
+    fun openCategory(shortcut: ShortcutType) {
+        _selectedIds.value = emptySet()
+        val loc = BrowserLocation.Category(shortcut)
+        _location.value = loc
+        reloadEntries(loc)
+    }
+
+    fun openStorage(storage: StorageVolumeInfo, relativePath: String = "") {
+        _selectedIds.value = emptySet()
+        val loc = BrowserLocation.Directory(storage, relativePath.trim('/'))
+        _location.value = loc
+        reloadEntries(loc)
+    }
+
+    fun openRemoteVolume(volume: MountedRemote) {
+        val storage = uiState.value.browser.storages.firstOrNull { it.remoteId == volume.id }
+            ?: StorageVolumeInfo(
+                id = "remote:${volume.id}",
+                name = volume.volumeName,
+                kind = StorageKind.REMOTE,
+                rootPath = "${volume.id}:",
+                remoteId = volume.id,
+                providerId = volume.providerId
+            )
+        openStorage(storage)
+    }
+
+    fun openEntry(entry: BrowserEntry, onOpenFile: (BrowserEntry) -> Unit) {
+        if (_selectedIds.value.isNotEmpty()) {
+            toggleSelection(entry.id)
+            return
+        }
+        if (entry.isDirectory) {
+            val storage = uiState.value.browser.storages.firstOrNull { it.id == entry.storageId } ?: return
+            val rel = if (storage.kind == StorageKind.REMOTE) {
+                entry.path
+            } else {
+                val rootPrefix = storage.rootPath.trimEnd('/')
+                entry.path.removePrefix(rootPrefix).trim('/')
+            }
+            openStorage(storage, rel)
+        } else {
+            onOpenFile(entry)
+        }
+    }
+
+    fun navigateUp(): Boolean {
+        if (_selectedIds.value.isNotEmpty()) {
+            _selectedIds.value = emptySet()
+            return true
+        }
+        return when (val loc = _location.value) {
+            is BrowserLocation.Home -> false
+            is BrowserLocation.Category -> {
+                openHome()
+                true
+            }
+            is BrowserLocation.Directory -> {
+                val clean = loc.relativePath.trim('/')
+                if (clean.isEmpty()) {
+                    openHome()
+                } else {
+                    val parentRel = clean.substringBeforeLast('/', "")
+                    openStorage(loc.storage, parentRel)
+                }
+                true
+            }
+        }
+    }
+
+    fun refreshCurrentLocation() {
+        val loc = _location.value
+        if (loc !is BrowserLocation.Home) {
+            reloadEntries(loc)
+        }
+    }
+
+    private fun reloadEntries(location: BrowserLocation, sortOverride: SortConfig? = null) {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _isLoadingEntries.value = true
+            val sort = sortOverride ?: uiState.value.browser.sortConfig
+            val items = fileBrowserRepository.loadEntries(location, sort)
+            _entries.value = items
+            _isLoadingEntries.value = false
+        }
+    }
+
+    fun setViewMode(mode: FileViewMode) {
+        viewModelScope.launch { preferences.setViewMode(mode) }
+    }
+
+    fun setSortField(field: FileSortField) {
+        val current = uiState.value.browser.sortConfig
+        val next = current.copy(field = field)
+        applySort(next)
+    }
+
+    fun toggleSortDirection() {
+        val current = uiState.value.browser.sortConfig
+        val next = current.copy(ascending = !current.ascending)
+        applySort(next)
+    }
+
+    private fun applySort(next: SortConfig) {
+        viewModelScope.launch { preferences.setSortConfig(next) }
+        val loc = _location.value
+        if (loc !is BrowserLocation.Home) {
+            val foldersFirst = loc is BrowserLocation.Directory
+            _entries.value = fileBrowserRepository.sortEntries(_entries.value, next, foldersFirst)
+        }
+    }
+
+    fun updateShortcuts(shortcuts: List<ShortcutType>) {
+        viewModelScope.launch { preferences.setHomeShortcuts(shortcuts) }
+    }
+
+    // --- Selection & Drag Selection ---
+
+    fun toggleSelection(id: String) {
+        _selectedIds.update { cur -> if (id in cur) cur - id else cur + id }
+    }
+
+    fun setSelection(ids: Set<String>) {
+        _selectedIds.value = ids
+    }
+
+    fun clearSelection() {
+        _selectedIds.value = emptySet()
+    }
+
+    fun selectAll() {
+        _selectedIds.value = _entries.value.map { it.id }.toSet()
+    }
+
+    // --- File Operations ---
+
+    fun createFolder(name: String) {
+        val loc = _location.value as? BrowserLocation.Directory ?: return
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.createFolder(loc, name)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { reloadEntries(loc) },
+                onFailure = { _statusMessage.value = it.message ?: "Could not create folder" }
+            )
+        }
+    }
+
+    fun renameSelected(entry: BrowserEntry, newName: String) {
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.renameEntry(entry, newName)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = {
+                    _selectedIds.value = emptySet()
+                    refreshCurrentLocation()
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Rename failed" }
+            )
+        }
+    }
+
+    fun batchRenameSelected(entries: List<BrowserEntry>, tokens: List<RenameToken>) {
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.batchRename(entries, tokens)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _selectedIds.value = emptySet()
+                    _statusMessage.value = "Renamed $count item(s)"
+                    refreshCurrentLocation()
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Batch rename failed" }
+            )
+        }
+    }
+
+    fun deleteSelected(entries: List<BrowserEntry>) {
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.deleteEntries(entries)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _selectedIds.value = emptySet()
+                    _statusMessage.value = "Deleted $count item(s)"
+                    refreshCurrentLocation()
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Delete failed" }
+            )
+        }
+    }
+
+    fun compressSelected(entries: List<BrowserEntry>, archiveName: String) {
+        val dirLoc = _location.value as? BrowserLocation.Directory
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.compressEntries(entries, archiveName, dirLoc)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _selectedIds.value = emptySet()
+                    _statusMessage.value = "Archived $count file(s)"
+                    refreshCurrentLocation()
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Archive failed" }
+            )
+        }
+    }
+
+    fun extractSelectedArchive(entry: BrowserEntry) {
+        val dirLoc = _location.value as? BrowserLocation.Directory
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.extractArchive(entry, dirLoc)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _selectedIds.value = emptySet()
+                    _statusMessage.value = "Extracted $count file(s)"
+                    refreshCurrentLocation()
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Extract failed" }
+            )
+        }
+    }
+
+    fun transferSelected(entries: List<BrowserEntry>, destination: BrowserLocation.Directory, isMove: Boolean) {
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.transferEntries(entries, destination, isMove)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _selectedIds.value = emptySet()
+                    _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
+                    refreshCurrentLocation()
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Transfer failed" }
+            )
+        }
+    }
+
+    fun shareEntries(entries: List<BrowserEntry>, onShareReady: (Intent) -> Unit) {
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.prepareShareUris(entries)
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { uris ->
+                    val intent = if (uris.size == 1) {
+                        val mime = entries.firstOrNull { !it.isDirectory }?.mimeType ?: "*/*"
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = mime
+                            putExtra(Intent.EXTRA_STREAM, uris.first())
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    } else {
+                        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                            type = "*/*"
+                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList<Uri>(uris))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
+                    onShareReady(Intent.createChooser(intent, null))
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Unable to share" }
+            )
+        }
+    }
+
+    fun openSingleFile(entry: BrowserEntry, onIntentReady: (Intent) -> Unit) {
+        viewModelScope.launch {
+            _isFileBusy.value = true
+            val res = fileBrowserRepository.prepareShareUris(listOf(entry))
+            _isFileBusy.value = false
+            res.fold(
+                onSuccess = { uris ->
+                    val uri = uris.firstOrNull() ?: return@fold
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, entry.mimeType.ifBlank { "*/*" })
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    onIntentReady(Intent.createChooser(viewIntent, null))
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Unable to open file" }
+            )
+        }
+    }
+
+    suspend fun loadFolderPickerChildren(loc: BrowserLocation.Directory): List<BrowserEntry> {
+        return fileBrowserRepository.loadEntries(loc, SortConfig(FileSortField.NAME, true))
+            .filter { it.isDirectory }
+    }
+
+    // --- Remotes Management ---
+
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
     }
@@ -147,42 +527,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = null
     }
 
-    fun setAutoOpenFilesOnLaunch(enabled: Boolean) {
-        viewModelScope.launch {
-            preferences.setAutoOpenFilesOnLaunch(enabled)
-        }
-    }
-
-    fun compressToZip(sources: List<Uri>, destinationZipUri: Uri) {
-        if (_isArchiveBusy.value) return
-        viewModelScope.launch {
-            _isArchiveBusy.value = true
-            val res = SafArchiveTools.createZipFromUris(getApplication(), sources, destinationZipUri)
-            _isArchiveBusy.value = false
-            _statusMessage.value = res.fold(
-                onSuccess = { count -> "Compressed $count file(s) into ZIP archive" },
-                onFailure = { err -> err.message ?: "Could not create ZIP archive" }
-            )
-        }
-    }
-
-    fun extractZipToTree(sourceZipUri: Uri, targetTreeUri: Uri) {
-        if (_isArchiveBusy.value) return
-        viewModelScope.launch {
-            _isArchiveBusy.value = true
-            val res = SafArchiveTools.extractZipToTree(getApplication(), sourceZipUri, targetTreeUri)
-            _isArchiveBusy.value = false
-            _statusMessage.value = res.fold(
-                onSuccess = { count -> "Extracted $count file(s) to selected folder" },
-                onFailure = { err -> err.message ?: "Could not extract ZIP archive" }
-            )
-        }
-    }
-
     fun openProviderAuth(provider: RcloneProvider) {
-        val defaults = provider.fields
-            .filter { it.defaultValue.isNotBlank() }
-            .associate { it.key to it.defaultValue }
+        val defaults = provider.fields.filter { it.defaultValue.isNotBlank() }.associate { it.key to it.defaultValue }
         val suggested = suggestUniqueName(provider.displayName, uiState.value.mountedRemotes)
         _managingVolumeId.value = null
         _authFlow.value = AuthFlowState(
@@ -208,10 +554,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateFieldValue(key: String, value: String) {
         _authFlow.update { state ->
-            state.copy(
-                fieldValues = state.fieldValues + (key to value),
-                authError = null
-            )
+            state.copy(fieldValues = state.fieldValues + (key to value), authError = null)
         }
     }
 
@@ -234,20 +577,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             result.fold(
                 onSuccess = { tokenJson ->
                     _authFlow.update {
-                        it.copy(
-                            oauthTokenJson = tokenJson,
-                            isAuthorizingBrowser = false,
-                            step = 2,
-                            authError = null
-                        )
+                        it.copy(oauthTokenJson = tokenJson, isAuthorizingBrowser = false, step = 2, authError = null)
                     }
                 },
                 onFailure = { err ->
                     _authFlow.update {
-                        it.copy(
-                            isAuthorizingBrowser = false,
-                            authError = err.message ?: "OAuth failed"
-                        )
+                        it.copy(isAuthorizingBrowser = false, authError = err.message ?: "OAuth failed")
                     }
                 }
             )
@@ -257,30 +592,24 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     fun proceedToNamingStep() {
         val state = _authFlow.value
         val provider = state.provider ?: return
-
-        val missing = provider.fields.firstOrNull { field ->
-            field.isRequired && state.fieldValues[field.key].isNullOrBlank()
-        }
+        val missing = provider.fields.firstOrNull { it.isRequired && state.fieldValues[it.key].isNullOrBlank() }
         if (missing != null) {
             _authFlow.update { it.copy(authError = "Please enter ${missing.label}") }
             return
         }
-
-        if (provider.authType == com.example.model.ProviderAuthType.OAUTH2 &&
-            state.oauthTokenJson.isBlank()
-        ) {
+        if (provider.authType == ProviderAuthType.OAUTH2 && state.oauthTokenJson.isBlank()) {
             _authFlow.update {
-                it.copy(authError = "Authenticate via browser or paste an rclone OAuth token JSON to continue.")
+                it.copy(authError = "Authenticate via browser or paste an rclone OAuth token JSON.")
             }
             return
         }
-
         val suggested = suggestUniqueName(provider.displayName, uiState.value.mountedRemotes)
         _authFlow.update {
+            val volName = if (it.volumeName.isBlank()) suggested else it.volumeName
             it.copy(
                 step = 2,
-                volumeName = if (it.volumeName.isBlank()) suggested else it.volumeName,
-                isNameUnique = isNameUniqueLocally(if (it.volumeName.isBlank()) suggested else it.volumeName),
+                volumeName = volName,
+                isNameUnique = isNameUniqueLocally(volName),
                 authError = null
             )
         }
@@ -291,10 +620,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateVolumeName(name: String) {
-        val unique = isNameUniqueLocally(name)
-        _authFlow.update {
-            it.copy(volumeName = name, isNameUnique = unique, authError = null)
-        }
+        _authFlow.update { it.copy(volumeName = name, isNameUnique = isNameUniqueLocally(name), authError = null) }
     }
 
     fun updateAccountLabel(label: String) {
@@ -306,26 +632,18 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val provider = state.provider ?: return
         val name = state.volumeName.trim()
         if (name.isEmpty()) {
-            _authFlow.update { it.copy(authError = "Enter a unique name for this mounted volume.") }
+            _authFlow.update { it.copy(authError = "Enter a unique name.") }
             return
         }
         if (!isNameUniqueLocally(name)) {
-            _authFlow.update {
-                it.copy(
-                    isNameUnique = false,
-                    authError = "\"$name\" is already in use. Choose a unique name."
-                )
-            }
+            _authFlow.update { it.copy(isNameUnique = false, authError = "\"$name\" is already in use.") }
             return
         }
-
         _authFlow.update { it.copy(isMounting = true, authError = null) }
         viewModelScope.launch {
             val allConfig = buildMap {
                 putAll(state.fieldValues)
-                if (state.oauthTokenJson.isNotBlank()) {
-                    put("token", state.oauthTokenJson.trim())
-                }
+                if (state.oauthTokenJson.isNotBlank()) put("token", state.oauthTokenJson.trim())
             }
             val result = repository.mountNewRemote(
                 provider = provider,
@@ -335,21 +653,11 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             )
             result.fold(
                 onSuccess = { mounted ->
-                    _authFlow.update {
-                        it.copy(
-                            isMounting = false,
-                            mountedSuccessVolume = mounted
-                        )
-                    }
-                    _statusMessage.value = "Mounted \"${mounted.volumeName}\" to native file picker"
+                    _authFlow.update { it.copy(isMounting = false, mountedSuccessVolume = mounted) }
+                    _statusMessage.value = "Mounted \"${mounted.volumeName}\""
                 },
                 onFailure = { err ->
-                    _authFlow.update {
-                        it.copy(
-                            isMounting = false,
-                            authError = err.message ?: "Failed to mount volume"
-                        )
-                    }
+                    _authFlow.update { it.copy(isMounting = false, authError = err.message ?: "Mount failed") }
                 }
             )
         }
@@ -366,11 +674,6 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleMount(volume: MountedRemote) {
         viewModelScope.launch {
             repository.toggleMountState(volume.id, !volume.isMounted)
-            _statusMessage.value = if (!volume.isMounted) {
-                "\"${volume.volumeName}\" visible in native file picker"
-            } else {
-                "\"${volume.volumeName}\" unmounted from picker"
-            }
         }
     }
 
@@ -378,20 +681,14 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = repository.renameVolume(volumeId, newName)
             result.fold(
-                onSuccess = {
-                    _statusMessage.value = "Renamed volume to \"${newName.trim()}\""
-                    onResult(null)
-                },
-                onFailure = { err ->
-                    onResult(err.message ?: "Rename failed")
-                }
+                onSuccess = { onResult(null) },
+                onFailure = { onResult(it.message ?: "Rename failed") }
             )
         }
     }
 
     fun syncVolumeNow(volume: MountedRemote) {
-        val ctx = getApplication<Application>()
-        RoverSyncService.startSync(ctx, volume.id, volume.volumeName)
+        RoverSyncService.startSync(getApplication(), volume.id, volume.volumeName)
         _statusMessage.value = "Syncing \"${volume.volumeName}\"…"
     }
 
@@ -399,6 +696,9 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.unmountAndDeleteRemote(volume.id)
             _managingVolumeId.value = null
+            if ((_location.value as? BrowserLocation.Directory)?.storage?.remoteId == volume.id) {
+                openHome()
+            }
             _statusMessage.value = "Removed \"${volume.volumeName}\""
         }
     }
@@ -408,14 +708,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         openProviderAuth(provider)
     }
 
-    fun createOpenPickerIntent(): Intent = SystemFileManagerLauncher.createOpenPickerIntent()
-
     private fun isNameUniqueLocally(name: String): Boolean {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return false
-        return uiState.value.mountedRemotes.none {
-            it.volumeName.trim().equals(trimmed, ignoreCase = true)
-        }
+        return uiState.value.mountedRemotes.none { it.volumeName.trim().equals(trimmed, ignoreCase = true) }
     }
 
     private fun suggestUniqueName(base: String, existing: List<MountedRemote>): String {

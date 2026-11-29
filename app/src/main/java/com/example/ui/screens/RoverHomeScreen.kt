@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -9,11 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -40,30 +39,27 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,31 +69,56 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.R
+import com.example.files.ThumbnailManager
+import com.example.model.BrowserEntry
+import com.example.model.BrowserLocation
+import com.example.model.FileSortField
+import com.example.model.FileViewMode
 import com.example.model.MountedRemote
 import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
-import com.example.saf.SystemFileManagerLauncher
+import com.example.model.RenameToken
+import com.example.model.ShortcutType
+import com.example.model.StorageVolumeInfo
 import com.example.ui.RoverUiState
 import com.example.ui.components.MountProviderSheet
-import com.example.ui.components.RoverDogBadge
 import com.example.ui.components.VolumeManageSheet
 import com.example.ui.components.iconForProvider
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoverHomeScreen(
     uiState: RoverUiState,
+    thumbnailManager: ThumbnailManager,
+    onOpenHome: () -> Unit,
+    onOpenCategory: (ShortcutType) -> Unit,
+    onOpenStorage: (StorageVolumeInfo) -> Unit,
+    onOpenEntry: (BrowserEntry) -> Unit,
+    onNavigateUp: () -> Boolean,
+    onSelectViewMode: (FileViewMode) -> Unit,
+    onSelectSortField: (FileSortField) -> Unit,
+    onToggleSortDirection: () -> Unit,
+    onUpdateShortcuts: (List<ShortcutType>) -> Unit,
+    onToggleSelection: (String) -> Unit,
+    onSetSelection: (Set<String>) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onCreateFolder: (String) -> Unit,
+    onRenameEntry: (BrowserEntry, String) -> Unit,
+    onBatchRename: (List<BrowserEntry>, List<RenameToken>) -> Unit,
+    onDeleteEntries: (List<BrowserEntry>) -> Unit,
+    onCompressEntries: (List<BrowserEntry>, String) -> Unit,
+    onExtractArchive: (BrowserEntry) -> Unit,
+    onTransferEntries: (List<BrowserEntry>, BrowserLocation.Directory, Boolean) -> Unit,
+    onShareEntries: (List<BrowserEntry>, (Intent) -> Unit) -> Unit,
+    onOpenSingleFile: (BrowserEntry, (Intent) -> Unit) -> Unit,
+    loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
+    onBrowseRemoteVolume: (MountedRemote) -> Unit,
     onSearchChange: (String) -> Unit,
     onCategorySelect: (ProviderCategory?) -> Unit,
     onProviderClick: (RcloneProvider) -> Unit,
     onVolumeClick: (MountedRemote) -> Unit,
-    onOpenNativePicker: () -> Unit,
-    onCompressToZip: () -> Unit,
-    onExtractZip: () -> Unit,
-    onAutoOpenFilesChanged: (Boolean) -> Unit,
     onDismissAuthSheet: () -> Unit,
     onAuthFieldChange: (String, String) -> Unit,
     onAuthTokenJsonChange: (String) -> Unit,
@@ -123,24 +144,6 @@ fun RoverHomeScreen(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
 
-    val systemTarget = remember(context) {
-        SystemFileManagerLauncher.resolveSystemFileManagerTarget(context)
-    }
-    var hasAutoLaunchedSystemFiles by rememberSaveable { mutableStateOf(false) }
-
-    // Match com.marc.files strategy on launch: immediately invoke the built-in system
-    // DocumentsUI file manager when available and auto-open is enabled, returning to the
-    // Files/Remotes pager whenever the user presses Back.
-    LaunchedEffect(uiState.autoOpenFilesOnLaunch, systemTarget) {
-        if (!hasAutoLaunchedSystemFiles && uiState.autoOpenFilesOnLaunch == true && systemTarget != null) {
-            hasAutoLaunchedSystemFiles = true
-            SystemFileManagerLauncher.launchSystemFileManager(
-                context = context,
-                allowPickerFallback = false
-            )
-        }
-    }
-
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
         if (msg != null) {
@@ -161,53 +164,38 @@ fun RoverHomeScreen(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            RoverHeaderBar(
-                rcloneVersion = uiState.runtimeInfo?.version ?: "latest",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-
-            PrimaryTabRow(
-                selectedTabIndex = pagerState.currentPage,
-                containerColor = MaterialTheme.colorScheme.background,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Tab(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
                     selected = pagerState.currentPage == 0,
                     onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                    modifier = Modifier.testTag("tab_files"),
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (pagerState.currentPage == 0) {
-                                    Icons.Rounded.FolderOpen
-                                } else {
-                                    Icons.Outlined.FolderOpen
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(stringResource(R.string.tab_files_label))
-                        }
-                    }
+                    icon = {
+                        Icon(
+                            imageVector = if (pagerState.currentPage == 0) {
+                                Icons.Rounded.FolderOpen
+                            } else {
+                                Icons.Outlined.FolderOpen
+                            },
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text(stringResource(R.string.tab_files_label)) },
+                    alwaysShowLabel = true,
+                    modifier = Modifier.testTag("tab_files")
                 )
-                Tab(
+
+                NavigationBarItem(
                     selected = pagerState.currentPage == 1,
                     onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    modifier = Modifier.testTag("tab_remotes"),
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    icon = {
+                        val activeCount = uiState.mountedRemotes.size
+                        BadgedBox(
+                            badge = {
+                                if (activeCount > 0) {
+                                    Badge { Text("$activeCount") }
+                                }
+                            }
                         ) {
                             Icon(
                                 imageVector = if (pagerState.currentPage == 1) {
@@ -215,80 +203,72 @@ fun RoverHomeScreen(
                                 } else {
                                     Icons.Outlined.CloudQueue
                                 },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                contentDescription = null
                             )
-                            Text(stringResource(R.string.tab_remotes_label))
-                            if (uiState.mountedRemotes.isNotEmpty()) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = CircleShape
-                                ) {
-                                    Text(
-                                        text = "${uiState.mountedRemotes.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
                         }
-                    }
+                    },
+                    label = { Text(stringResource(R.string.tab_remotes_label)) },
+                    alwaysShowLabel = true,
+                    modifier = Modifier.testTag("tab_remotes")
                 )
             }
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) { page ->
-                when (page) {
-                    0 -> FilesTabContent(
-                        mountedRemotes = uiState.mountedRemotes,
-                        systemTarget = systemTarget,
-                        autoOpenFilesOnLaunch = uiState.autoOpenFilesOnLaunch ?: true,
-                        isArchiveBusy = uiState.isArchiveBusy,
-                        onAutoOpenFilesChanged = onAutoOpenFilesChanged,
-                        onOpenSystemFiles = {
-                            SystemFileManagerLauncher.launchSystemFileManager(
-                                context = context,
-                                allowPickerFallback = true
-                            )
-                        },
-                        onOpenRemoteInFiles = { volume ->
-                            if (volume.isMounted) {
-                                SystemFileManagerLauncher.launchSystemFileManager(
-                                    context = context,
-                                    rootId = volume.id,
-                                    allowPickerFallback = true
-                                )
-                            } else {
-                                onVolumeClick(volume)
-                            }
-                        },
-                        onOpenNativePicker = onOpenNativePicker,
-                        onCompressToZip = onCompressToZip,
-                        onExtractZip = onExtractZip,
-                        onGoToRemotesTab = {
-                            scope.launch { pagerState.animateScrollToPage(1) }
+        }
+    ) { innerPadding ->
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) { page ->
+            when (page) {
+                0 -> FilesBrowserScreen(
+                    state = uiState.browser,
+                    thumbnailManager = thumbnailManager,
+                    onOpenHome = onOpenHome,
+                    onOpenCategory = onOpenCategory,
+                    onOpenStorage = onOpenStorage,
+                    onOpenEntry = onOpenEntry,
+                    onNavigateUp = onNavigateUp,
+                    onSelectViewMode = onSelectViewMode,
+                    onSelectSortField = onSelectSortField,
+                    onToggleSortDirection = onToggleSortDirection,
+                    onUpdateShortcuts = onUpdateShortcuts,
+                    onToggleSelection = onToggleSelection,
+                    onSetSelection = onSetSelection,
+                    onSelectAll = onSelectAll,
+                    onClearSelection = onClearSelection,
+                    onCreateFolder = onCreateFolder,
+                    onRenameEntry = onRenameEntry,
+                    onBatchRename = onBatchRename,
+                    onDeleteEntries = onDeleteEntries,
+                    onCompressEntries = onCompressEntries,
+                    onExtractArchive = onExtractArchive,
+                    onTransferEntries = onTransferEntries,
+                    onShareEntries = { selected ->
+                        onShareEntries(selected) { intent ->
+                            runCatching { context.startActivity(intent) }
                         }
-                    )
+                    },
+                    onOpenSingleFile = { entry ->
+                        onOpenSingleFile(entry) { intent ->
+                            runCatching { context.startActivity(intent) }
+                        }
+                    },
+                    loadFolderChildren = loadFolderChildren
+                )
 
-                    else -> RemotesTabContent(
-                        uiState = uiState,
-                        countsByProvider = countsByProvider,
-                        onSearchChange = onSearchChange,
-                        onCategorySelect = onCategorySelect,
-                        onProviderClick = onProviderClick,
-                        onVolumeClick = onVolumeClick
-                    )
-                }
+                else -> RemotesTabContent(
+                    uiState = uiState,
+                    countsByProvider = countsByProvider,
+                    onSearchChange = onSearchChange,
+                    onCategorySelect = onCategorySelect,
+                    onProviderClick = onProviderClick,
+                    onVolumeClick = onVolumeClick
+                )
             }
         }
     }
 
-    // Authenticate & Name Volume Bottom Sheet
     if (uiState.authFlow.provider != null) {
         val existingCount = countsByProvider[uiState.authFlow.provider.id.lowercase()] ?: 0
         MountProviderSheet(
@@ -305,11 +285,16 @@ fun RoverHomeScreen(
             onAccountLabelChange = onAccountLabelChange,
             onConfirmMount = onConfirmMount,
             onAddAnotherAccount = onAddAnotherAccount,
-            onOpenNativePicker = onOpenNativePicker
+            onBrowseVolume = {
+                val mounted = uiState.authFlow.mountedSuccessVolume
+                if (mounted != null) {
+                    onBrowseRemoteVolume(mounted)
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                }
+            }
         )
     }
 
-    // Manage Mounted Volume Bottom Sheet
     uiState.managingVolume?.let { volume ->
         VolumeManageSheet(
             volume = volume,
@@ -318,7 +303,10 @@ fun RoverHomeScreen(
             onRename = onRenameVolume,
             onSyncNow = onSyncVolume,
             onAddSecondAccount = onAddSecondAccountFromVolume,
-            onOpenNativePicker = onOpenNativePicker,
+            onBrowseVolume = { vol ->
+                onBrowseRemoteVolume(vol)
+                scope.launch { pagerState.animateScrollToPage(0) }
+            },
             onDelete = onDeleteVolume
         )
     }
@@ -338,11 +326,10 @@ private fun RemotesTabContent(
         modifier = Modifier
             .fillMaxSize()
             .testTag("providers_grid"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Mounted Volumes Strip
         item(span = { GridItemSpan(maxLineSpan) }) {
             MountedVolumesSection(
                 volumes = uiState.mountedRemotes,
@@ -350,37 +337,25 @@ private fun RemotesTabContent(
             )
         }
 
-        // Search & Filter Controls
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.providers_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${uiState.providers.size} backends",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.providers_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
 
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = onSearchChange,
                     placeholder = { Text(stringResource(R.string.search_providers_hint)) },
                     leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search storage providers")
+                        Icon(Icons.Rounded.Search, contentDescription = "Search")
                     },
                     trailingIcon = {
                         if (uiState.searchQuery.isNotEmpty()) {
                             IconButton(onClick = { onSearchChange("") }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear")
                             }
                         }
                     },
@@ -422,71 +397,13 @@ private fun RemotesTabContent(
             }
         }
 
-        // All Rclone Providers Grid
-        items(
-            items = uiState.providers,
-            key = { it.id }
-        ) { provider ->
+        items(uiState.providers, key = { it.id }) { provider ->
             val mountedCount = countsByProvider[provider.id.lowercase()] ?: 0
             ProviderGridCard(
                 provider = provider,
                 mountedCount = mountedCount,
                 onClick = { onProviderClick(provider) }
             )
-        }
-
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Spacer(modifier = Modifier.navigationBarsPadding())
-        }
-    }
-}
-
-@Composable
-private fun RoverHeaderBar(
-    rcloneVersion: String,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Start,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            RoverDogBadge(size = 44.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = "rclone $rcloneVersion",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME} • ${stringResource(R.string.home_subtitle)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }
@@ -510,14 +427,14 @@ private fun MountedVolumesSection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -527,29 +444,21 @@ private fun MountedVolumesSection(
                             )
                         }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.mounted_volumes_empty_title),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = stringResource(R.string.mounted_volumes_empty_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.mounted_volumes_empty_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
         if (volumes.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(volumes, key = { it.id }) { volume ->
                     ElevatedCard(
                         modifier = Modifier
-                            .width(216.dp)
+                            .width(196.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .clickable { onVolumeClick(volume) }
                             .testTag("mounted_volume_card_${volume.id}"),
@@ -564,46 +473,27 @@ private fun MountedVolumesSection(
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    color = if (volume.isMounted) {
-                                        MaterialTheme.colorScheme.primaryContainer
+                                Icon(
+                                    imageVector = if (volume.isMounted) {
+                                        Icons.Rounded.CheckCircle
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
+                                        Icons.Rounded.CloudOff
                                     },
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (volume.isMounted) {
-                                                Icons.Rounded.CheckCircle
-                                            } else {
-                                                Icons.Rounded.CloudOff
-                                            },
-                                            contentDescription = null,
-                                            modifier = Modifier.size(12.dp),
-                                            tint = if (volume.isMounted) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
-                                        )
-                                        Text(
-                                            text = if (volume.isMounted) "SAF Active" else "Paused",
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (volume.isMounted) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     }
-                                }
+                                )
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
                                     contentDescription = "Manage volume",
@@ -653,7 +543,7 @@ private fun ProviderGridCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -663,15 +553,15 @@ private fun ProviderGridCard(
             ) {
                 Surface(
                     color = provider.accentColor.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.size(46.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = iconForProvider(provider),
                             contentDescription = provider.displayName,
                             tint = provider.accentColor,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
@@ -689,38 +579,16 @@ private fun ProviderGridCard(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                } else {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = provider.authType.badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                    }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = provider.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = provider.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    minLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = provider.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

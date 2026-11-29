@@ -54,7 +54,7 @@ fun VolumeManageSheet(
     onRename: (String, String, (String?) -> Unit) -> Unit,
     onSyncNow: (MountedRemote) -> Unit,
     onAddSecondAccount: (MountedRemote) -> Unit,
-    onOpenNativePicker: () -> Unit,
+    onBrowseVolume: (MountedRemote) -> Unit,
     onDelete: (MountedRemote) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -113,11 +113,11 @@ fun VolumeManageSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Visible in Native File Picker",
+                                text = "Mounted in Storage",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = if (volume.isMounted) "Active SAF root" else "Hidden from system picker",
+                                text = if (volume.isMounted) "Active" else "Paused",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -130,7 +130,7 @@ fun VolumeManageSheet(
                     }
 
                     Text(
-                        text = "rclone section: [${volume.rcloneSectionName}] • Last synced: ${
+                        text = "Synced ${
                             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                                 .format(Date(volume.lastSyncedAt))
                         }",
@@ -181,7 +181,7 @@ fun VolumeManageSheet(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Save Name")
+                        Text("Save")
                     }
                 }
             } else {
@@ -192,7 +192,7 @@ fun VolumeManageSheet(
                     FilledTonalButton(
                         onClick = {
                             onDismiss()
-                            onOpenNativePicker()
+                            onBrowseVolume(volume)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -201,7 +201,7 @@ fun VolumeManageSheet(
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Open Picker")
+                        Text("Browse")
                     }
 
                     FilledTonalButton(
@@ -213,7 +213,7 @@ fun VolumeManageSheet(
                     ) {
                         Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Sync Now")
+                        Text("Sync")
                     }
                 }
 

@@ -5,11 +5,21 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.example.data.RemoteRepository
+import com.example.files.FileBrowserRepository
+import com.example.files.ThumbnailManager
 
 class RoverApplication : Application() {
 
     val repository: RemoteRepository by lazy {
         RemoteRepository(applicationContext)
+    }
+
+    val fileBrowserRepository: FileBrowserRepository by lazy {
+        FileBrowserRepository(applicationContext, repository)
+    }
+
+    val thumbnailManager: ThumbnailManager by lazy {
+        ThumbnailManager(applicationContext, repository)
     }
 
     override fun onCreate() {

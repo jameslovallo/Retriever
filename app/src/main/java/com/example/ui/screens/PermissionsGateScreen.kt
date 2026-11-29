@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
@@ -50,14 +52,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.ui.components.RoverDogBadge
 
 @Composable
 fun PermissionsGateScreen(
+    storageGranted: Boolean,
     notificationsGranted: Boolean,
     showSettingsFallback: Boolean,
     onRequestPermissions: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -99,43 +104,35 @@ fun PermissionsGateScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                RoverDogBadge(size = 84.dp)
-
-                Spacer(modifier = Modifier.height(24.dp))
-
+                RoverDogBadge(size = 80.dp)
+                Spacer(modifier = Modifier.height(22.dp))
                 Text(
                     text = stringResource(R.string.permissions_title),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = stringResource(R.string.permissions_subtitle),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 PermissionRowCard(
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = "Transfer & Sync Notifications",
-                    description = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        "Required on Android 13+ to show live progress when saving or syncing cloud files."
-                    } else {
-                        "Enabled automatically on this Android version."
-                    },
-                    isGranted = notificationsGranted,
-                    statusLabel = if (notificationsGranted) {
+                    icon = Icons.Rounded.FolderOpen,
+                    title = "Storage Access",
+                    description = "Browse, rename, archive, and organize local folders.",
+                    isGranted = storageGranted,
+                    statusLabel = if (storageGranted) {
                         stringResource(R.string.permissions_status_granted)
                     } else {
                         stringResource(R.string.permissions_status_required)
@@ -143,40 +140,48 @@ fun PermissionsGateScreen(
                 )
 
                 PermissionRowCard(
-                    icon = Icons.Rounded.FolderOpen,
-                    title = "Storage Access Framework (SAF)",
-                    description = "Exposes mounted rclone volumes directly inside the native Android file picker.",
-                    isGranted = true,
-                    statusLabel = stringResource(R.string.permissions_status_active)
-                )
-
-                PermissionRowCard(
-                    icon = Icons.Rounded.CloudQueue,
-                    title = "Encrypted Cloud Transport",
-                    description = "Connects securely to cloud providers with zero broad storage permissions.",
-                    isGranted = true,
-                    statusLabel = stringResource(R.string.permissions_status_active)
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "Transfer Notifications",
+                    description = "Shows progress for cloud transfers.",
+                    isGranted = notificationsGranted,
+                    statusLabel = if (notificationsGranted) {
+                        stringResource(R.string.permissions_status_granted)
+                    } else {
+                        stringResource(R.string.permissions_status_required)
+                    }
                 )
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
-                    onClick = onRequestPermissions,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("grant_permissions_button"),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.permissions_grant_cta),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                if (!storageGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Button(
+                        onClick = onRequestAllFilesAccess,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("grant_files_permission_button"),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text(stringResource(R.string.permissions_grant_files_cta))
+                    }
+                }
+
+                if (!notificationsGranted || (!storageGranted && Build.VERSION.SDK_INT < Build.VERSION_CODES.R)) {
+                    Button(
+                        onClick = onRequestPermissions,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("grant_permissions_button"),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text(stringResource(R.string.permissions_grant_cta))
+                    }
                 }
 
                 if (showSettingsFallback) {
@@ -190,17 +195,13 @@ fun PermissionsGateScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(50.dp)
                             .testTag("open_settings_button"),
                         shape = RoundedCornerShape(18.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text(text = stringResource(R.string.permissions_settings_cta))
+                        Text(stringResource(R.string.permissions_settings_cta))
                     }
                 }
             }
@@ -306,10 +307,34 @@ private fun PermissionRowCard(
     }
 }
 
-fun requiredRuntimePermissions(): List<String> {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        listOf(Manifest.permission.POST_NOTIFICATIONS)
+fun requiredRuntimePermissions(): List<String> = buildList {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+}
+
+fun isStorageAccessGranted(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
     } else {
-        emptyList()
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+}
+
+fun isNotificationsGranted(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
     }
 }
