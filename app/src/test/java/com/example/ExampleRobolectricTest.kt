@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -409,5 +410,50 @@ class ExampleRobolectricTest {
         val status = com.example.files.SafDriveBridge.detectGoogleDriveSaf(app)
         assertTrue(status.isAvailable)
         assertEquals("Google Drive (SAF)", status.label)
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w960dp-h600dp-land")
+    fun persistentSidebarShownOnSmallTabletLandscape() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+            composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
+            composeRule.onNodeWithTag("drawer_storage_card_internal").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("drawer_storage_card_internal").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
+            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w600dp-h960dp-port")
+    fun modalDrawerUsedOnSmallTabletPortrait() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("storage_card_internal").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
+        }
     }
 }

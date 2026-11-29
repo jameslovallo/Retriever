@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -203,11 +204,16 @@ fun RoverHomeScreen(
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background,
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isTabletSize = minOf(maxWidth, maxHeight) >= 540.dp
+        val isPersistentSidebar = isTabletSize &&
+            (maxWidth >= 800.dp || (maxWidth > maxHeight && maxWidth >= 720.dp))
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
@@ -291,7 +297,8 @@ fun RoverHomeScreen(
                             runCatching { context.startActivity(intent) }
                         }
                     },
-                    loadFolderChildren = loadFolderChildren
+                    loadFolderChildren = loadFolderChildren,
+                    isPersistentSidebarOverride = isPersistentSidebar
                 )
 
                 else -> RemotesTabContent(
@@ -305,6 +312,7 @@ fun RoverHomeScreen(
                 )
             }
         }
+    }
     }
 
     if (showGoogleDriveSafSheet) {

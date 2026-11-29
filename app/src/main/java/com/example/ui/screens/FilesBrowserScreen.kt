@@ -12,10 +12,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -57,12 +59,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +88,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -144,7 +149,8 @@ fun FilesBrowserScreen(
     onShareEntries: (List<BrowserEntry>) -> Unit,
     onOpenSingleFile: (BrowserEntry) -> Unit,
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPersistentSidebarOverride: Boolean? = null
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -159,208 +165,255 @@ fun FilesBrowserScreen(
     var showCompressDialog by remember { mutableStateOf(false) }
     var transferModeIsMove by remember { mutableStateOf<Boolean?>(null) }
 
-    LaunchedEffect(isHome) {
-        if (isHome && drawerState.isOpen) {
-            drawerState.close()
-        }
-    }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isTabletHeight = maxHeight >= 460.dp
+        val computedPersistent = isTabletHeight &&
+            (maxWidth >= 780.dp || (maxWidth > maxHeight && maxWidth >= 680.dp))
+        val isPersistentSidebar = isPersistentSidebarOverride ?: computedPersistent
 
-    BackHandler(enabled = drawerState.isOpen || state.selectedIds.isNotEmpty() || !isHome) {
-        when {
-            drawerState.isOpen -> scope.launch { drawerState.close() }
-            state.selectedIds.isNotEmpty() -> onClearSelection()
-            else -> onNavigateUp()
-        }
-    }
-
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = !isHome,
-        modifier = modifier.fillMaxSize(),
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .width(310.dp)
-                    .testTag("home_slide_drawer")
-            ) {
-                FilesHomeListContent(
-                    shortcuts = state.shortcuts,
-                    pinnedFavorites = state.pinnedFavorites,
-                    storages = state.storages,
-                    onShortcutClick = { shortcut ->
-                        scope.launch { drawerState.close() }
-                        onOpenCategory(shortcut)
-                    },
-                    onPinnedFavoriteClick = { fav ->
-                        scope.launch { drawerState.close() }
-                        onOpenPinnedFavorite(fav)
-                    },
-                    onStorageClick = { storage ->
-                        scope.launch { drawerState.close() }
-                        onOpenStorage(storage)
-                    },
-                    onCustomizeClick = { showCustomizeSheet = true },
-                    tagPrefix = "drawer_"
-                )
+        LaunchedEffect(isHome, isPersistentSidebar) {
+            if ((isHome || isPersistentSidebar) && drawerState.isOpen) {
+                drawerState.close()
             }
         }
-    ) {
-        Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.background,
-            floatingActionButtonPosition = FabPosition.Center,
-            topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    ),
-                    navigationIcon = {
-                        if (!isHome) {
-                            IconButton(
-                                onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.testTag("drawer_menu_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Menu,
-                                    contentDescription = "Open favorites & storage menu"
-                                )
+
+        BackHandler(
+            enabled = (!isPersistentSidebar && drawerState.isOpen) ||
+                state.selectedIds.isNotEmpty() ||
+                !isHome
+        ) {
+            when {
+                !isPersistentSidebar && drawerState.isOpen -> scope.launch { drawerState.close() }
+                state.selectedIds.isNotEmpty() -> onClearSelection()
+                else -> onNavigateUp()
+            }
+        }
+
+        val browserScaffold: @Composable (Modifier) -> Unit = { contentModifier ->
+            Scaffold(
+                modifier = contentModifier,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                containerColor = MaterialTheme.colorScheme.background,
+                floatingActionButtonPosition = FabPosition.Center,
+                topBar = {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
+                        ),
+                        navigationIcon = {
+                            if (!isHome && !isPersistentSidebar) {
+                                IconButton(
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier.testTag("drawer_menu_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Menu,
+                                        contentDescription = "Open favorites & storage menu"
+                                    )
+                                }
+                            }
+                        },
+                        title = {
+                            Text(
+                                text = state.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        actions = {
+                            if (state.selectedIds.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onClearSelection,
+                                    modifier = Modifier.testTag("clear_selection_button")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
+                                }
+                            } else if (!isHome) {
+                                val favActive = state.isCurrentLocationFavorited
+                                IconButton(
+                                    onClick = onToggleLocationFavorite,
+                                    modifier = Modifier.testTag("toggle_favorite_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (favActive) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                        contentDescription = if (favActive) "Remove from Favorites" else "Add to Favorites",
+                                        tint = if (favActive) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showSortSheet = true },
+                                    modifier = Modifier.testTag("view_sort_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "View and sort options"
+                                    )
+                                }
                             }
                         }
-                    },
-                    title = {
-                        Text(
-                            text = state.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    actions = {
-                        if (state.selectedIds.isNotEmpty()) {
-                            IconButton(
-                                onClick = onClearSelection,
-                                modifier = Modifier.testTag("clear_selection_button")
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
-                            }
-                        } else if (!isHome) {
-                            val favActive = state.isCurrentLocationFavorited
-                            IconButton(
-                                onClick = onToggleLocationFavorite,
-                                modifier = Modifier.testTag("toggle_favorite_button")
-                            ) {
+                    )
+                },
+                floatingActionButton = {
+                    AnimatedVisibility(
+                        visible = state.selectedIds.isNotEmpty() && !isHome,
+                        enter = scaleIn() + fadeIn(),
+                        exit = scaleOut() + fadeOut()
+                    ) {
+                        ExtendedFloatingActionButton(
+                            onClick = { showActionsSheet = true },
+                            shape = CircleShape,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            icon = {
                                 Icon(
-                                    imageVector = if (favActive) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                    contentDescription = if (favActive) "Remove from Favorites" else "Add to Favorites",
-                                    tint = if (favActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Modify selected"
                                 )
+                            },
+                            text = {
+                                Text("${state.selectedIds.size} selected")
+                            },
+                            modifier = Modifier.testTag("selection_fab")
+                        )
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (isHome) {
+                        FilesHomeGridContent(
+                            shortcuts = state.shortcuts,
+                            pinnedFavorites = state.pinnedFavorites,
+                            storages = state.storages,
+                            onShortcutClick = onOpenCategory,
+                            onPinnedFavoriteClick = onOpenPinnedFavorite,
+                            onStorageClick = onOpenStorage,
+                            onCustomizeClick = { showCustomizeSheet = true },
+                            modifier = Modifier.testTag("files_home_view")
+                        )
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (state.isBusy || state.isLoading) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
-                            IconButton(
-                                onClick = { showSortSheet = true },
-                                modifier = Modifier.testTag("view_sort_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "View and sort options"
+                            if (state.entries.isEmpty() && !state.isLoading) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("empty_folder_state"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FolderOff,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Text(
+                                            text = "Empty",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            } else {
+                                DirectoryEntriesView(
+                                    entries = state.entries,
+                                    viewMode = state.viewMode,
+                                    selectedIds = state.selectedIds,
+                                    thumbnailManager = thumbnailManager,
+                                    onEntryTap = { entry ->
+                                        if (state.selectedIds.isNotEmpty()) {
+                                            onToggleSelection(entry.id)
+                                        } else {
+                                            onOpenEntry(entry)
+                                        }
+                                    },
+                                    onSelectionChanged = onSetSelection
                                 )
                             }
                         }
                     }
-                )
-            },
-            floatingActionButton = {
-                AnimatedVisibility(
-                    visible = state.selectedIds.isNotEmpty() && !isHome,
-                    enter = scaleIn() + fadeIn(),
-                    exit = scaleOut() + fadeOut()
-                ) {
-                    ExtendedFloatingActionButton(
-                        onClick = { showActionsSheet = true },
-                        shape = CircleShape,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Modify selected"
-                            )
-                        },
-                        text = {
-                            Text("${state.selectedIds.size} selected")
-                        },
-                        modifier = Modifier.testTag("selection_fab")
-                    )
                 }
             }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (isHome) {
-                    FilesHomeGridContent(
+        }
+
+        if (isPersistentSidebar) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                PermanentDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .width(280.dp)
+                        .fillMaxHeight()
+                        .testTag("home_slide_drawer")
+                ) {
+                    FilesHomeListContent(
                         shortcuts = state.shortcuts,
                         pinnedFavorites = state.pinnedFavorites,
                         storages = state.storages,
+                        currentLocation = state.location,
                         onShortcutClick = onOpenCategory,
                         onPinnedFavoriteClick = onOpenPinnedFavorite,
                         onStorageClick = onOpenStorage,
                         onCustomizeClick = { showCustomizeSheet = true },
-                        modifier = Modifier.testTag("files_home_view")
+                        tagPrefix = "drawer_"
                     )
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (state.isBusy || state.isLoading) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                        if (state.entries.isEmpty() && !state.isLoading) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("empty_folder_state"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.FolderOff,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-                                    Text(
-                                        text = "Empty",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        } else {
-                            DirectoryEntriesView(
-                                entries = state.entries,
-                                viewMode = state.viewMode,
-                                selectedIds = state.selectedIds,
-                                thumbnailManager = thumbnailManager,
-                                onEntryTap = { entry ->
-                                    if (state.selectedIds.isNotEmpty()) {
-                                        onToggleSelection(entry.id)
-                                    } else {
-                                        onOpenEntry(entry)
-                                    }
-                                },
-                                onSelectionChanged = onSetSelection
-                            )
-                        }
+                }
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                browserScaffold(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+        } else {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = !isHome,
+                modifier = Modifier.fillMaxSize(),
+                drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .width(300.dp)
+                            .testTag("home_slide_drawer")
+                    ) {
+                        FilesHomeListContent(
+                            shortcuts = state.shortcuts,
+                            pinnedFavorites = state.pinnedFavorites,
+                            storages = state.storages,
+                            currentLocation = state.location,
+                            onShortcutClick = { shortcut ->
+                                scope.launch { drawerState.close() }
+                                onOpenCategory(shortcut)
+                            },
+                            onPinnedFavoriteClick = { fav ->
+                                scope.launch { drawerState.close() }
+                                onOpenPinnedFavorite(fav)
+                            },
+                            onStorageClick = { storage ->
+                                scope.launch { drawerState.close() }
+                                onOpenStorage(storage)
+                            },
+                            onCustomizeClick = { showCustomizeSheet = true },
+                            tagPrefix = "drawer_"
+                        )
                     }
                 }
+            ) {
+                browserScaffold(Modifier.fillMaxSize())
             }
         }
     }
@@ -613,6 +666,7 @@ private fun FilesHomeListContent(
     shortcuts: List<ShortcutType>,
     pinnedFavorites: List<PinnedFavorite>,
     storages: List<StorageVolumeInfo>,
+    currentLocation: BrowserLocation,
     onShortcutClick: (ShortcutType) -> Unit,
     onPinnedFavoriteClick: (PinnedFavorite) -> Unit,
     onStorageClick: (StorageVolumeInfo) -> Unit,
@@ -622,7 +676,7 @@ private fun FilesHomeListContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         item {
             FavoritesSectionHeader(
@@ -632,85 +686,27 @@ private fun FilesHomeListContent(
         }
 
         items(shortcuts, key = { it.id }) { shortcut ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onShortcutClick(shortcut) }
-                    .testTag("${tagPrefix}shortcut_card_${shortcut.id.lowercase()}")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        color = shortcutContainerColor(shortcut),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = shortcutIcon(shortcut),
-                                contentDescription = null,
-                                tint = shortcutContentColor(shortcut),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = shortcut.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            val isActive = currentLocation is BrowserLocation.Category && currentLocation.shortcut == shortcut
+            SidebarItemRow(
+                icon = shortcutIcon(shortcut),
+                label = shortcut.label,
+                isActive = isActive,
+                onClick = { onShortcutClick(shortcut) },
+                modifier = Modifier.testTag("${tagPrefix}shortcut_card_${shortcut.id.lowercase()}")
+            )
         }
 
         items(pinnedFavorites, key = { it.id }) { fav ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onPinnedFavoriteClick(fav) }
-                    .testTag("${tagPrefix}pinned_favorite_${fav.id}")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (fav.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = fav.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            val isActive = currentLocation is BrowserLocation.Directory &&
+                currentLocation.storage.id == fav.storageId &&
+                currentLocation.relativePath.trim('/') == fav.relativePath.trim('/')
+            SidebarItemRow(
+                icon = if (fav.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Star,
+                label = fav.label,
+                isActive = isActive,
+                onClick = { onPinnedFavoriteClick(fav) },
+                modifier = Modifier.testTag("${tagPrefix}pinned_favorite_${fav.id}")
+            )
         }
 
         item {
@@ -718,16 +714,88 @@ private fun FilesHomeListContent(
                 text = stringResource(R.string.storages_label),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)
             )
         }
 
         items(storages, key = { it.id }) { storage ->
-            StorageRowCard(
-                storage = storage,
+            val isActive = currentLocation is BrowserLocation.Directory &&
+                currentLocation.storage.id == storage.id
+            val subtitle = when {
+                !storage.isLinkedSaf -> "Tap to link folder"
+                storage.freeBytes != null -> "${FileBrowserRepository.formatCompactBytes(storage.freeBytes)} free"
+                else -> null
+            }
+            SidebarItemRow(
+                icon = storageIcon(storage),
+                label = storage.name,
+                subtitle = subtitle,
+                isActive = isActive,
                 onClick = { onStorageClick(storage) },
                 modifier = Modifier.testTag("${tagPrefix}storage_card_${storage.id}")
             )
+        }
+    }
+}
+
+@Composable
+private fun SidebarItemRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.size(36.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1020,14 +1088,14 @@ private fun DirectoryEntriesView(
     } else {
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Adaptive(minSize = 82.dp),
+            columns = GridCells.Adaptive(minSize = 100.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .then(selectionGestureModifier)
                 .testTag("file_grid_view"),
-            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 92.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 92.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             itemsIndexed(entries, key = { _, item -> item.id }) { index, entry ->
                 val isSelected = entry.id in selectedIds
@@ -1036,7 +1104,7 @@ private fun DirectoryEntriesView(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onEntryTap(entry) }
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 2.dp, vertical = 4.dp)
                         .testTag("browser_entry_${index}"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1044,8 +1112,8 @@ private fun DirectoryEntriesView(
                     FileThumbnailBox(
                         entry = entry,
                         thumbnailManager = thumbnailManager,
-                        size = 64.dp,
-                        cornerRadius = 16.dp,
+                        size = 76.dp,
+                        cornerRadius = 18.dp,
                         isSelected = isSelected
                     )
                     Text(

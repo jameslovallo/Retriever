@@ -103,18 +103,13 @@ fun FileThumbnailBox(
 
     val shape = RoundedCornerShape(cornerRadius)
     val loaded = thumb
-    val bgColor = if (loaded != null) {
-        MaterialTheme.colorScheme.surfaceContainerHighest
-    } else {
-        Color.Transparent
-    }
 
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(bgColor)
+                .background(Color.Transparent)
                 .then(
                     if (isSelected) {
                         Modifier.border(
@@ -157,7 +152,7 @@ fun FileThumbnailBox(
                     imageVector = icon,
                     contentDescription = entry.name,
                     tint = tint,
-                    modifier = Modifier.size((size * 0.68f).coerceIn(26.dp, 50.dp))
+                    modifier = Modifier.size((size * 0.68f).coerceIn(26.dp, 54.dp))
                 )
             }
         }
