@@ -129,6 +129,8 @@ import com.example.model.BrowserLocation
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
 import com.example.model.PinnedFavorite
+import com.example.model.RcloneProvider
+import com.example.model.RcloneProviderCatalog
 import com.example.model.RenameToken
 import com.example.model.SearchStorageGroup
 import com.example.model.ShortcutType
@@ -139,8 +141,10 @@ import com.example.ui.components.BatchRenameSheet
 import com.example.ui.components.FileSortModalSheet
 import com.example.ui.components.FileThumbnailBox
 import com.example.ui.components.FolderDestinationSheet
+import com.example.ui.components.ProviderIcon
 import com.example.ui.components.SelectionActionsSheet
 import com.example.ui.components.ShortcutCustomizeSheet
+import com.example.ui.components.StorageIcon
 import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
@@ -969,6 +973,7 @@ private fun HomeNavigationContent(
                 item(key = "storage:${storage.id}", span = { GridItemSpan(favoritesColumns) }) {
                     HomeSectionCard(
                         icon = storageIcon(storage),
+                        provider = storage.providerId?.let { RcloneProviderCatalog.findById(it) },
                         label = storage.name,
                         subtitle = usageLine,
                         isActive = isActive,
@@ -1010,6 +1015,7 @@ private fun HomeSectionCard(
     icon: ImageVector,
     label: String,
     isActive: Boolean,
+    provider: RcloneProvider? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
@@ -1048,16 +1054,25 @@ private fun HomeSectionCard(
                 modifier = Modifier.size(36.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (isActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
+                    val iconTint = if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    if (provider != null) {
+                        ProviderIcon(
+                            provider = provider,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -1504,9 +1519,8 @@ private fun SearchStorageGroupHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(
-            imageVector = storageIcon(storage),
-            contentDescription = null,
+        StorageIcon(
+            storage = storage,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp)
         )

@@ -125,8 +125,8 @@ fun MountProviderSheet(
                         modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = iconForProvider(provider),
+                            ProviderIcon(
+                                provider = provider,
                                 contentDescription = provider.displayName,
                                 tint = provider.accentColor
                             )

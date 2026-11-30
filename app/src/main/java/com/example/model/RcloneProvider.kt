@@ -717,6 +717,67 @@ object RcloneProviderCatalog {
         )
     )
 
+    // Rclone backend tiers from https://rclone.org/tiers/. Unlisted backends remain unrated.
+    private val supportTiers = mapOf(
+        "alias" to 1,
+        "azureblob" to 1,
+        "azurefiles" to 2,
+        "b2" to 1,
+        "box" to 1,
+        "chunker" to 4,
+        "combine" to 1,
+        "compress" to 4,
+        "crypt" to 1,
+        "drive" to 1,
+        "dropbox" to 1,
+        "fichier" to 3,
+        "filefabric" to 4,
+        "ftp" to 1,
+        "gofile" to 1,
+        "google cloud storage" to 1,
+        "google photos" to 5,
+        "hasher" to 4,
+        "hdfs" to 2,
+        "hidrive" to 1,
+        "http" to 3,
+        "iclouddrive" to 4,
+        "internetarchive" to 3,
+        "jottacloud" to 2,
+        "koofr" to 2,
+        "linkbox" to 5,
+        "local" to 1,
+        "mailru" to 1,
+        "mega" to 2,
+        "memory" to 1,
+        "netstorage" to 1,
+        "onedrive" to 1,
+        "opendrive" to 1,
+        "oracleobjectstorage" to 1,
+        "pcloud" to 1,
+        "pikpak" to 1,
+        "pixeldrain" to 1,
+        "premiumizeme" to 3,
+        "protondrive" to 4,
+        "putio" to 2,
+        "qingstor" to 3,
+        "quatrix" to 3,
+        "s3" to 1,
+        "seafile" to 3,
+        "sftp" to 1,
+        "sharefile" to 5,
+        "sia" to 4,
+        "smb" to 2,
+        "storj" to 1,
+        "sugarsync" to 3,
+        "swift" to 1,
+        "union" to 1,
+        "webdav" to 1,
+        "yandex" to 1,
+        "zoho" to 3
+    )
+
+    fun supportTierFor(providerId: String): Int? = supportTiers[providerId.lowercase()]
+
     fun findById(id: String): RcloneProvider? =
         allProviders.firstOrNull { it.id.equals(id, ignoreCase = true) }
 

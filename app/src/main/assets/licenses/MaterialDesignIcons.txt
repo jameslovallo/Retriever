@@ -1,0 +1,12 @@
+Material Design Icons by Pictogrammers
+Source: https://github.com/Templarian/MaterialDesign
+
+The following SVG icons were converted to Android VectorDrawable resources for Rover:
+aws, apple-icloud, box, dropbox, google-cloud, google-drive, microsoft-azure, and
+microsoft-onedrive.
+
+The upstream repository distributes its icons under Apache License 2.0 or their
+respective licenses. See the included Pictogrammers-Free-License.txt and
+Apache-2.0.txt.
+Rover includes only these selected vector resources and does not bundle the full
+icon font or library.

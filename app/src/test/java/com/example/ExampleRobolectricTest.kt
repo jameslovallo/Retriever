@@ -39,6 +39,7 @@ import com.example.model.RenameToken
 import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
+import com.example.ui.components.providerIconResource
 import com.example.rclone.LocalTunnelProxy
 import com.example.rclone.RcloneEngine
 import com.example.saf.RoverDocumentsProvider
@@ -73,6 +74,41 @@ class ExampleRobolectricTest {
         assertEquals("Rover", context.getString(R.string.app_name))
         assertTrue(Regex("^\\d+\\.\\d+\\.\\d+$").matches(BuildConfig.VERSION_NAME))
         assertTrue(BuildConfig.VERSION_CODE >= 1)
+    }
+
+    @Test
+    fun providerTiersAndIconsMatchPublishedBackendData() {
+        assertEquals(1, RcloneProviderCatalog.supportTierFor("box"))
+        assertEquals(2, RcloneProviderCatalog.supportTierFor("azurefiles"))
+        assertEquals(3, RcloneProviderCatalog.supportTierFor("fichier"))
+        assertEquals(4, RcloneProviderCatalog.supportTierFor("iclouddrive"))
+        assertEquals(5, RcloneProviderCatalog.supportTierFor("google photos"))
+        assertEquals(
+            listOf("oss"),
+            RcloneProviderCatalog.allProviders
+                .filter { RcloneProviderCatalog.supportTierFor(it.id) == null }
+                .map { it.id }
+                .sorted()
+        )
+
+        val brandedProviderIds = listOf(
+            "s3",
+            "box",
+            "dropbox",
+            "iclouddrive",
+            "google cloud storage",
+            "drive",
+            "azureblob",
+            "azurefiles",
+            "onedrive"
+        )
+        val iconResources = brandedProviderIds.map(::providerIconResource)
+        assertEquals(9, iconResources.count { it != null })
+        val distinctIconResources = iconResources.filterNotNull().distinct()
+        assertEquals(8, distinctIconResources.size)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        distinctIconResources.forEach { assertNotNull(context.getDrawable(it)) }
+        assertNull(providerIconResource("mega"))
     }
 
     @Test
@@ -118,9 +154,15 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("storages_sheet_title").assertTextEquals("Storage")
             composeRule.onNodeWithTag("import_rclone_config_button").assertIsDisplayed()
             composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
+            composeRule.onNodeWithTag("provider_tier_fichier", useUnmergedTree = true)
+                .assertTextEquals("Tier 3")
             val firstProviderTop = composeRule.onNodeWithTag("provider_card_fichier").getBoundsInRoot().top
             val secondProviderTop = composeRule.onNodeWithTag("provider_card_netstorage").getBoundsInRoot().top
             assertTrue(firstProviderTop < secondProviderTop)
+            composeRule.onNodeWithTag("providers_grid")
+                .performScrollToNode(hasTestTag("provider_card_oss"))
+            composeRule.onNodeWithTag("provider_tier_oss", useUnmergedTree = true)
+                .assertTextEquals("Unrated")
             composeRule.onNodeWithTag("provider_search_input").assertDoesNotExist()
             composeRule.onNodeWithText("Add Remote").assertDoesNotExist()
             composeRule.onNodeWithText("Mounted").assertDoesNotExist()

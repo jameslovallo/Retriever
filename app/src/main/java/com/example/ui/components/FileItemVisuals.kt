@@ -81,9 +81,27 @@ fun storageIcon(storage: StorageVolumeInfo): ImageVector = when (storage.kind) {
     StorageKind.INTERNAL -> Icons.Rounded.PhoneAndroid
     StorageKind.EXTERNAL -> Icons.Rounded.SdStorage
     StorageKind.SAF_TREE -> Icons.Rounded.CloudQueue
-    StorageKind.REMOTE -> {
-        storage.providerId?.let { RcloneProviderCatalog.findById(it) }?.let { iconForProvider(it) }
-            ?: Icons.Rounded.CloudQueue
+    StorageKind.REMOTE -> Icons.Rounded.CloudQueue
+}
+
+@Composable
+fun StorageIcon(
+    storage: StorageVolumeInfo,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    val provider = storage.providerId
+        ?.takeIf { storage.kind == StorageKind.REMOTE }
+        ?.let { RcloneProviderCatalog.findById(it) }
+    if (provider != null) {
+        ProviderIcon(provider = provider, tint = tint, modifier = modifier)
+    } else {
+        Icon(
+            imageVector = storageIcon(storage),
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier
+        )
     }
 }
 

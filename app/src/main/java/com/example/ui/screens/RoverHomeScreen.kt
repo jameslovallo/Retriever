@@ -80,8 +80,8 @@ import com.example.model.StorageVolumeInfo
 import com.example.ui.RoverUiState
 import com.example.ui.components.FileViewerDialog
 import com.example.ui.components.MountProviderSheet
+import com.example.ui.components.ProviderIcon
 import com.example.ui.components.VolumeManageSheet
-import com.example.ui.components.iconForProvider
 import com.example.viewer.FileViewerRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -592,10 +592,9 @@ private fun RemoteProviderRowCard(
                 modifier = Modifier.size(36.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = iconForProvider(provider),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ProviderIcon(
+                        provider = provider,
+                        tint = provider.accentColor,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -609,6 +608,20 @@ private fun RemoteProviderRowCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                val tier = RcloneProviderCatalog.supportTierFor(provider.id)
+                Text(
+                    text = tier?.let { "Tier $it" } ?: "Unrated",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .testTag("provider_tier_${provider.id}")
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }

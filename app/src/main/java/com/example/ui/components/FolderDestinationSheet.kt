@@ -167,9 +167,8 @@ fun FolderDestinationSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = storageIcon(storage),
-                                    contentDescription = null,
+                                StorageIcon(
+                                    storage = storage,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(storage.name, style = MaterialTheme.typography.titleSmall)
