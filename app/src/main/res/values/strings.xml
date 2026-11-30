@@ -29,7 +29,7 @@
     <string name="sync_channel_desc">Shows progress during remote file transfers.</string>
 
     <!-- Share & External Open Picker -->
-    <string name="share_activity_label">Save to Rover</string>
+    <string name="share_activity_label">Save</string>
     <string name="share_nothing_to_save">No files found to open or save</string>
     <string name="share_save_here">Save here</string>
 </resources>

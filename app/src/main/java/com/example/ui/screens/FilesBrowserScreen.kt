@@ -179,6 +179,7 @@ fun FilesBrowserScreen(
     onOpenCategory: (ShortcutType) -> Unit,
     onOpenPinnedFavorite: (PinnedFavorite) -> Unit,
     onOpenStorage: (StorageVolumeInfo) -> Unit,
+    onOpenHome: () -> Unit,
     onStorageLongPress: (StorageVolumeInfo) -> Unit = {},
     onOpenBreadcrumbDirectory: (StorageVolumeInfo, String, List<Pair<String, String>>) -> Unit,
     onOpenEntry: (BrowserEntry) -> Unit,
@@ -451,6 +452,7 @@ fun FilesBrowserScreen(
                                 onShortcutClick = onOpenCategory,
                                 onPinnedFavoriteClick = onOpenPinnedFavorite,
                                 onStorageClick = onOpenStorage,
+                                onOpenHome = onOpenHome,
                                 onStorageLongPress = onStorageLongPress,
                                 onBreadcrumbClick = onOpenBreadcrumbDirectory,
                                 onBreadcrumbLongPress = { breadcrumbActionTarget = it },
@@ -538,6 +540,7 @@ fun FilesBrowserScreen(
                         onShortcutClick = onOpenCategory,
                         onPinnedFavoriteClick = onOpenPinnedFavorite,
                         onStorageClick = onOpenStorage,
+                        onOpenHome = onOpenHome,
                         onStorageLongPress = onStorageLongPress,
                         onBreadcrumbClick = onOpenBreadcrumbDirectory,
                         onBreadcrumbLongPress = { breadcrumbActionTarget = it },
@@ -589,6 +592,10 @@ fun FilesBrowserScreen(
                             onStorageClick = { storage ->
                                 scope.launch { drawerState.close() }
                                 onOpenStorage(storage)
+                            },
+                            onOpenHome = {
+                                scope.launch { drawerState.close() }
+                                onOpenHome()
                             },
                             onStorageLongPress = { storage ->
                                 scope.launch { drawerState.close() }
@@ -804,6 +811,7 @@ private fun HomeNavigationContent(
     onShortcutClick: (ShortcutType) -> Unit,
     onPinnedFavoriteClick: (PinnedFavorite) -> Unit,
     onStorageClick: (StorageVolumeInfo) -> Unit,
+    onOpenHome: () -> Unit,
     onStorageLongPress: (StorageVolumeInfo) -> Unit,
     onBreadcrumbClick: (StorageVolumeInfo, String, List<Pair<String, String>>) -> Unit,
     onBreadcrumbLongPress: (BrowserEntry) -> Unit,
@@ -856,6 +864,7 @@ private fun HomeNavigationContent(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .weight(1f)
+                                .clickable(onClick = onOpenHome)
                                 .testTag("${tagPrefix}files_header_title")
                         )
                         IconButton(

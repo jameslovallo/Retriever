@@ -53,7 +53,6 @@ class FileBrowserRepository(
                 )
             }
             mountedRemotes
-                .filter { it.isMounted }
                 .forEach { remote ->
                     add(
                         StorageVolumeInfo(

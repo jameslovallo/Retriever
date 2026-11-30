@@ -33,6 +33,19 @@ class RemoteRepository(
         }
     )
 
+    init {
+        rcloneEngine.setTokenUpdateListener { sectionName, token ->
+            val entity = remoteDao.getBySectionNameSync(sectionName) ?: return@setTokenUpdateListener
+            val existing = decryptConfig(entity).toMutableMap()
+            if (existing["token"] == token) return@setTokenUpdateListener
+            existing["token"] = token
+            val json = JSONObject().apply {
+                existing.forEach { (key, value) -> if (value.isNotBlank()) put(key, value) }
+            }.toString()
+            remoteDao.updateEncryptedConfigSync(entity.id, crypto.encrypt(json))
+        }
+    }
+
     val safAuthority: String
         get() = "${context.packageName}.documents"
 
@@ -142,6 +155,9 @@ class RemoteRepository(
             driveApiClient.listDirectorySync(remoteId, config, "")
         } else {
             rcloneEngine.listDirectorySync(entity, config, "")
+        } ?: run {
+            remoteDao.updateMountState(remoteId, entity.isMounted, VolumeSyncStatus.ERROR.name)
+            return@withContext Result.failure(IllegalStateException("Could not list the remote root directory"))
         }
         val rootDocId = "$remoteId:"
         docDao.deleteByParentSync(rootDocId)
@@ -193,7 +209,7 @@ class RemoteRepository(
             driveApiClient.listDirectorySync(remoteId, config, relPath)
         } else {
             rcloneEngine.listDirectorySync(entity, config, relPath)
-        }
+        } ?: return docDao.getChildrenSync(parentDocumentId).map { it.toDomain() }
         docDao.deleteByParentSync(parentDocumentId)
         if (liveItems.isNotEmpty()) {
             docDao.upsertAllSync(liveItems.map { it.toEntity(parentDocumentId) })

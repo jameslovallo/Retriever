@@ -1,6 +1,7 @@
 package com.example.rclone
 
 import android.content.Context
+import android.util.Log
 import android.webkit.MimeTypeMap
 import com.example.data.MountedRemoteEntity
 import com.example.model.RemoteFileItem
@@ -34,6 +35,8 @@ data class RcloneRuntimeInfo(
 class RcloneEngine(private val context: Context) {
 
     private val localTunnelProxy = LocalTunnelProxy()
+    @Volatile
+    private var onTokenUpdated: ((String, String) -> Unit)? = null
 
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -99,6 +102,10 @@ class RcloneEngine(private val context: Context) {
             sb.append("\n")
         }
         configFile.writeText(sb.toString())
+    }
+
+    fun setTokenUpdateListener(listener: (String, String) -> Unit) {
+        onTokenUpdated = listener
     }
 
     suspend fun discoverProviders(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
@@ -321,7 +328,7 @@ class RcloneEngine(private val context: Context) {
         remote: MountedRemoteEntity,
         config: Map<String, String>,
         relativePath: String
-    ): List<RemoteFileItem> {
+    ): List<RemoteFileItem>? {
         val cleanRel = relativePath.trim('/')
         // 1. Native rclone lsjson when available (for remote backends)
         if (remote.providerId != "local" && remote.providerId != "memory" &&
@@ -331,7 +338,7 @@ class RcloneEngine(private val context: Context) {
             val json = runCommand(listOf("lsjson", target, "--fast-list"))
             if (json != null) {
                 val parsed = parseLsJson(remote.id, cleanRel, json)
-                if (parsed != null) return parsed
+                return parsed
             }
         }
 
@@ -344,9 +351,9 @@ class RcloneEngine(private val context: Context) {
         // 3. Local mount workspace (used for Local Vault, Memory, or offline staging)
         val baseDir = getLocalMountDir(remote.id)
         val targetDir = if (cleanRel.isEmpty()) baseDir else File(baseDir, cleanRel)
-        if (!targetDir.exists() || !targetDir.isDirectory) return emptyList()
+        if (!targetDir.exists() || !targetDir.isDirectory) return null
 
-        return targetDir.listFiles()?.map { file ->
+        val localItems = targetDir.listFiles()?.map { file ->
             val childRel = if (cleanRel.isEmpty()) file.name else "$cleanRel/${file.name}"
             RemoteFileItem(
                 documentId = "${remote.id}:$childRel",
@@ -360,6 +367,11 @@ class RcloneEngine(private val context: Context) {
             )
         }?.sortedWith(compareByDescending<RemoteFileItem> { it.isDirectory }.thenBy { it.name.lowercase() })
             ?: emptyList()
+        return if (remote.providerId == "local" || remote.providerId == "memory" || localItems.isNotEmpty()) {
+            localItems
+        } else {
+            null
+        }
     }
 
     fun downloadFileSync(
@@ -581,6 +593,7 @@ class RcloneEngine(private val context: Context) {
         val bin = binaryFile
         if (!bin.exists() || !bin.canExecute()) return null
         return runCatching {
+            val configBefore = configFile.takeIf { it.exists() }?.readText().orEmpty()
             val fullArgs = buildList {
                 add(bin.absolutePath)
                 add("--config")
@@ -597,14 +610,48 @@ class RcloneEngine(private val context: Context) {
                 .start()
             val stdout = process.inputStream.bufferedReader().readText()
             val code = process.waitFor()
+            persistUpdatedTokensSafely(configBefore)
             if (code == 0) stdout else null
         }.getOrNull()
+    }
+
+    private fun persistUpdatedTokensSafely(configBefore: String) {
+        try {
+            persistUpdatedTokens(configBefore)
+        } catch (exception: Exception) {
+            Log.e("RcloneEngine", "Failed to persist a refreshed OAuth token", exception)
+        }
+    }
+
+    private fun persistUpdatedTokens(configBefore: String) {
+        val updatedTokens = parseSectionTokens(configFile.takeIf { it.exists() }?.readText().orEmpty())
+        val previousTokens = parseSectionTokens(configBefore)
+        updatedTokens.forEach { (sectionName, token) ->
+            if (previousTokens[sectionName] != token) {
+                onTokenUpdated?.invoke(sectionName, token)
+            }
+        }
+    }
+
+    private fun parseSectionTokens(config: String): Map<String, String> {
+        val tokens = mutableMapOf<String, String>()
+        var sectionName: String? = null
+        config.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.startsWith("[") && line.endsWith("]")) {
+                sectionName = line.substring(1, line.lastIndex)
+            } else if (sectionName != null && line.substringBefore("=").trim() == "token" && "=" in line) {
+                tokens[sectionName!!] = line.substringAfter("=").trim()
+            }
+        }
+        return tokens
     }
 
     private fun runCommandExitCode(args: List<String>): Int {
         val bin = binaryFile
         if (!bin.exists() || !bin.canExecute()) return -1
         return runCatching {
+            val configBefore = configFile.takeIf { it.exists() }?.readText().orEmpty()
             val fullArgs = buildList {
                 add(bin.absolutePath)
                 add("--config")
@@ -620,7 +667,9 @@ class RcloneEngine(private val context: Context) {
                 }
                 .start()
             process.inputStream.bufferedReader().readText()
-            process.waitFor()
+            val code = process.waitFor()
+            persistUpdatedTokensSafely(configBefore)
+            code
         }.getOrDefault(-1)
     }
 

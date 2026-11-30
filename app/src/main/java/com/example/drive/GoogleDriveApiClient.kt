@@ -78,9 +78,9 @@ class GoogleDriveApiClient(
         remoteId: String,
         config: Map<String, String>,
         relativePath: String
-    ): List<RemoteFileItem> {
+    ): List<RemoteFileItem>? {
         val cleanRel = relativePath.trim('/')
-        val parentId = resolvePathToId(remoteId, config, cleanRel) ?: return emptyList()
+        val parentId = resolvePathToId(remoteId, config, cleanRel) ?: return null
 
         val idMap = pathToIdCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
         val mimeMap = mimeTypeCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
@@ -112,12 +112,12 @@ class GoogleDriveApiClient(
                     .get()
                     .build()
             }?.use { resp ->
-                if (!resp.isSuccessful) return emptyList()
+                if (!resp.isSuccessful) return null
                 resp.body?.string().orEmpty()
-            } ?: return emptyList()
+            } ?: return null
 
-            val rootObj = runCatching { JSONObject(pageBody) }.getOrNull() ?: break
-            val filesArray = rootObj.optJSONArray("files") ?: JSONArray()
+            val rootObj = runCatching { JSONObject(pageBody) }.getOrNull() ?: return null
+            val filesArray = rootObj.optJSONArray("files") ?: return null
             for (i in 0 until filesArray.length()) {
                 val obj = filesArray.optJSONObject(i) ?: continue
                 val fileId = obj.optString("id").trim()

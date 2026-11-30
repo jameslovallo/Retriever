@@ -110,6 +110,7 @@ fun FileThumbnailBox(
     }
 
     val shape = RoundedCornerShape(cornerRadius)
+    val thumbnailInset = if (size == null) 8.dp else 0.dp
     val loaded = thumb
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
@@ -130,7 +131,13 @@ fun FileThumbnailBox(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(Color.Transparent)
+                .background(
+                    if (size == null) {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else {
+                        Color.Transparent
+                    }
+                )
                 .semantics { set(ThumbnailBorderActiveKey, borderColor != null) }
                 .then(
                     if (borderColor != null) {
@@ -150,7 +157,10 @@ fun FileThumbnailBox(
                     bitmap = loaded,
                     contentDescription = entry.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(thumbnailInset)
+                        .clip(RoundedCornerShape((cornerRadius - thumbnailInset).coerceAtLeast(0.dp)))
                 )
                 if (entry.mimeType.startsWith("video/")) {
                     Surface(

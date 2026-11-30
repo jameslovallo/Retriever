@@ -56,6 +56,9 @@ interface MountedRemoteDao {
     @Query("SELECT * FROM mounted_remotes WHERE id = :id LIMIT 1")
     fun getByIdSync(id: String): MountedRemoteEntity?
 
+    @Query("SELECT * FROM mounted_remotes WHERE rcloneSectionName = :sectionName LIMIT 1")
+    fun getBySectionNameSync(sectionName: String): MountedRemoteEntity?
+
     @Query("SELECT COUNT(*) FROM mounted_remotes WHERE LOWER(TRIM(volumeName)) = LOWER(TRIM(:name)) AND id != :excludeId")
     suspend fun countByNameIgnoreCase(name: String, excludeId: String = ""): Int
 
