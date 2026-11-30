@@ -1277,7 +1277,11 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openVolumeManage(volume: MountedRemote) {
-        _managingVolumeId.value = volume.id
+        openVolumeManageById(volume.id)
+    }
+
+    fun openVolumeManageById(remoteId: String) {
+        _managingVolumeId.value = remoteId
     }
 
     fun closeVolumeManage() {

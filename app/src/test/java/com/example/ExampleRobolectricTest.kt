@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -76,7 +77,7 @@ class ExampleRobolectricTest {
 
     @Test
     @Config(sdk = [29])
-    fun permissionsGateShownUntilGrantedThenShowsUnifiedFilesHomeRemotesSheetAndSearch() {
+    fun permissionsGateShownUntilGrantedThenShowsUnifiedFilesHomeStorageSheetAndSearch() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val shadowApp = shadowOf(app)
         shadowApp.denyPermissions(
@@ -97,12 +98,12 @@ class ExampleRobolectricTest {
             scenario.recreate()
             composeRule.waitForIdle()
 
-            // Bottom pager tabs removed; unified Home shows Favorites (2 cols) & Storages
+            // Bottom pager tabs removed; unified Home shows Favorites (2 cols) & Storage
             composeRule.onNodeWithTag("tab_files").assertDoesNotExist()
             composeRule.onNodeWithTag("tab_remotes").assertDoesNotExist()
             composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
             composeRule.onNodeWithTag("favorites_header").assertIsDisplayed().assertTextEquals("Favorites")
-            composeRule.onNodeWithTag("remotes_header").assertIsDisplayed().assertTextEquals("Storages")
+            composeRule.onNodeWithTag("remotes_header").assertIsDisplayed().assertTextEquals("Storage")
             composeRule.onNodeWithTag("shortcut_card_documents").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_downloads").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
@@ -111,10 +112,10 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("storage_card_internal")
                 .assertTextContains("used", substring = true, ignoreCase = true)
 
-            // Tapping Edit on Storages heading opens the simplified storage list.
+            // Tapping Edit on Storage heading opens the simplified storage list.
             composeRule.onNodeWithTag("edit_remotes_button").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("storages_sheet_title").assertTextEquals("Storages")
+            composeRule.onNodeWithTag("storages_sheet_title").assertTextEquals("Storage")
             composeRule.onNodeWithTag("import_rclone_config_button").assertIsDisplayed()
             composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
             composeRule.onNodeWithTag("provider_card_drive").assertIsDisplayed()
@@ -695,6 +696,59 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    @Config(sdk = [29], qualifiers = "w600dp-h960dp-port")
+    fun longPressingStorageInModalSidebarOpensManageSheet(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val repo = app.repository
+        val remote = repo.mountNewRemote(
+            provider = RcloneProviderCatalog.findById("s3")!!,
+            volumeName = "Sidebar long press ${System.currentTimeMillis()}",
+            accountLabel = "sidebar",
+            configFields = mapOf("provider" to "AWS", "access_key_id" to "sidebar-test")
+        ).getOrThrow()
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("home_grid").fetchSemanticsNodes().isNotEmpty()
+                }
+                val homeRemoteTag = "storage_card_remote:${remote.id}"
+                composeRule.onNodeWithTag("home_grid")
+                    .performScrollToNode(hasTestTag(homeRemoteTag))
+                composeRule.onNodeWithTag(homeRemoteTag).assertIsDisplayed()
+                composeRule.onNodeWithTag("home_grid")
+                    .performScrollToNode(hasTestTag("storage_card_internal"))
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("drawer_menu_button").performClick()
+
+                val remoteCardTag = "drawer_storage_card_remote:${remote.id}"
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag(remoteCardTag).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag(remoteCardTag, useUnmergedTree = true)
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+                    .performTouchInput { longClick() }
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("volume_manage_sheet").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("volume_manage_sheet").assertIsDisplayed()
+            }
+        } finally {
+            repo.unmountAndDeleteRemote(remote.id)
+        }
+    }
+
+    @Test
     fun globalSearchGroupsMatchingFilesByStorage(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val tempRoot = File(app.cacheDir, "search_test_${System.currentTimeMillis()}").apply {
@@ -907,6 +961,11 @@ class ExampleRobolectricTest {
         val sampleFile = File(internalRoot, "RoverGridSample_${System.currentTimeMillis()}.txt").apply {
             writeText("hello")
         }
+        val gridFolders = (0 until 8).map { index ->
+            File(internalRoot, "RoverGridFolder_${System.currentTimeMillis()}_$index").apply {
+                mkdirs()
+            }
+        }
         val refreshedFile = File(internalRoot, "000RoverRefresh_${System.currentTimeMillis()}.txt")
 
         try {
@@ -919,6 +978,35 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithTag("file_grid_view").assertIsDisplayed()
                 composeRule.onNodeWithTag("file_list_view").assertDoesNotExist()
+
+                val folderBounds = gridFolders.map { folder ->
+                    val thumbnailBounds = composeRule
+                        .onNodeWithTag("grid_thumbnail_${folder.name}", useUnmergedTree = true)
+                        .getBoundsInRoot()
+                    val iconBounds = composeRule
+                        .onNodeWithContentDescription(folder.name, useUnmergedTree = true)
+                        .getBoundsInRoot()
+                    val labelBounds = composeRule
+                        .onNodeWithTag("grid_entry_label_${folder.name}", useUnmergedTree = true)
+                        .getBoundsInRoot()
+                    assertTrue(
+                        thumbnailBounds.right - thumbnailBounds.left <= 62.dp
+                    )
+                    assertTrue(iconBounds.right - iconBounds.left <= 44.dp)
+                    assertTrue(
+                        labelBounds.top - thumbnailBounds.bottom >= 16.dp
+                    )
+                    thumbnailBounds to labelBounds
+                }
+                val rowTops = folderBounds.map { it.first.top }.distinct().sorted()
+                assertTrue(rowTops.size >= 2)
+                val firstRowBottom = folderBounds
+                    .filter { it.first.top == rowTops[0] }
+                    .maxOf { it.second.bottom }
+                val secondRowTop = folderBounds
+                    .filter { it.first.top == rowTops[1] }
+                    .minOf { it.first.top }
+                assertTrue(secondRowTop - firstRowBottom >= 16.dp)
 
                 refreshedFile.writeText("refreshed")
                 composeRule.onNodeWithTag("directory_pull_to_refresh")
@@ -959,6 +1047,8 @@ class ExampleRobolectricTest {
                     composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("file_list_view").assertIsDisplayed()
+                composeRule.onNodeWithTag("file_list_view")
+                    .performScrollToNode(androidx.compose.ui.test.hasText(sampleFile.name))
                 composeRule.onNodeWithText(sampleFile.name).assertIsDisplayed()
                 composeRule.onNodeWithText("5 B").assertDoesNotExist()
 
@@ -970,6 +1060,7 @@ class ExampleRobolectricTest {
             }
         } finally {
             sampleFile.delete()
+            gridFolders.forEach { it.deleteRecursively() }
             refreshedFile.delete()
         }
     }
@@ -1071,7 +1162,7 @@ class ExampleRobolectricTest {
             }
             composeRule.onNodeWithTag("volume_manage_sheet").assertIsDisplayed()
 
-            // Dismiss manage sheet via its close button and check config actions in the Storages modal.
+            // Dismiss manage sheet via its close button and check config actions in the Storage modal.
             composeRule.onNodeWithText("Remove Mounted Volume").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Close").performClick()
             composeRule.waitForIdle()

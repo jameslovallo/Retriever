@@ -615,8 +615,10 @@ fun FilesBrowserScreen(
                                 onOpenHome()
                             },
                             onStorageLongPress = { storage ->
-                                scope.launch { drawerState.close() }
-                                onStorageLongPress(storage)
+                                scope.launch {
+                                    drawerState.close()
+                                    onStorageLongPress(storage)
+                                }
                             },
                             onBreadcrumbClick = { storage, rel, trail ->
                                 scope.launch { drawerState.close() }
@@ -951,7 +953,7 @@ private fun HomeNavigationContent(
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.storages_label),
-                    editContentDescription = "Edit storages",
+                    editContentDescription = "Edit storage",
                     onEditClick = onEditRemotesClick,
                     titleTag = "${tagPrefix}remotes_header",
                     editTag = "${tagPrefix}edit_remotes_button",
@@ -1453,7 +1455,7 @@ private fun SearchResultsView(
                 bottom = 92.dp + navBottomPadding
             ),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             itemsIndexed(
                 items = displayItems,
@@ -1596,6 +1598,9 @@ private fun EntryGridTile(
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
     val isActiveOrHovered = isHovered || isPressed || isFocused
+    val thumbnailLabelGap = with(LocalDensity.current) {
+        MaterialTheme.typography.labelMedium.lineHeight.toDp()
+    }
 
     val tileModifier = modifier
         .fillMaxWidth()
@@ -1621,16 +1626,18 @@ private fun EntryGridTile(
     Column(
         modifier = tileModifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp)
+        verticalArrangement = Arrangement.spacedBy(thumbnailLabelGap)
     ) {
         FileThumbnailBox(
             entry = entry,
             thumbnailManager = thumbnailManager,
-            size = null,
-            cornerRadius = 18.dp,
+            size = 60.dp,
+            cornerRadius = 10.dp,
             isSelected = isSelected,
             isActiveOrHovered = isActiveOrHovered,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier
+                .padding(horizontal = 2.dp)
+                .testTag("grid_thumbnail_${entry.name}")
         )
         Text(
             text = entry.name,
@@ -1638,7 +1645,8 @@ private fun EntryGridTile(
             textAlign = TextAlign.Center,
             maxLines = 2,
             minLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("grid_entry_label_${entry.name}")
         )
     }
 }
@@ -1829,7 +1837,7 @@ private fun DirectoryEntriesView(
                 bottom = 92.dp + navBottomPadding
             ),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             itemsIndexed(entries, key = { _, item -> item.id }) { index, entry ->
                 EntryGridTile(

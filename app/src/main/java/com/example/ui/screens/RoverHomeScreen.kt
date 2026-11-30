@@ -132,7 +132,7 @@ fun RoverHomeScreen(
     onRequestLinkGoogleDriveSaf: (String?) -> Unit,
     onUnlinkGoogleDriveSaf: () -> Unit,
     onProviderClick: (RcloneProvider) -> Unit,
-    onVolumeClick: (MountedRemote) -> Unit,
+    onManageVolume: (String) -> Unit,
     onDismissAuthSheet: () -> Unit,
     onAuthFieldChange: (String, String) -> Unit,
     onAuthTokenJsonChange: (String) -> Unit,
@@ -282,14 +282,7 @@ fun RoverHomeScreen(
 
     fun handleStorageLongPress(storage: StorageVolumeInfo) {
         when (storage.kind) {
-            StorageKind.REMOTE -> {
-                val remote = uiState.mountedRemotes.firstOrNull {
-                    it.id == storage.remoteId || "remote:${it.id}" == storage.id
-                }
-                if (remote != null) {
-                    onVolumeClick(remote)
-                }
-            }
+            StorageKind.REMOTE -> storage.remoteId?.let(onManageVolume)
             StorageKind.SAF_TREE -> showGoogleDriveSafSheet = true
             else -> Unit
         }

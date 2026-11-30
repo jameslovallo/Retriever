@@ -179,11 +179,14 @@ fun FileThumbnailBox(
             } else {
                 val (icon, tint) = fallbackFileIconAndTint(entry)
                 val iconRatio = if (size == null) 0.78f else 0.68f
+                val minimumIconSize = if (size == null) 26.dp else 18.dp
                 Icon(
                     imageVector = icon,
                     contentDescription = entry.name,
                     tint = tint,
-                    modifier = Modifier.size((effectiveSize * iconRatio).coerceIn(26.dp, 82.dp))
+                    modifier = Modifier.size(
+                        (effectiveSize * iconRatio).coerceIn(minimumIconSize, 82.dp)
+                    )
                 )
             }
         }

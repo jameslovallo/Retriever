@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onUnlinkGoogleDriveSaf = viewModel::unlinkGoogleDriveSaf,
                             onProviderClick = viewModel::openProviderAuth,
-                            onVolumeClick = viewModel::openVolumeManage,
+                            onManageVolume = viewModel::openVolumeManageById,
                             onDismissAuthSheet = viewModel::closeProviderAuth,
                             onAuthFieldChange = viewModel::updateFieldValue,
                             onAuthTokenJsonChange = viewModel::updateOAuthTokenJson,
