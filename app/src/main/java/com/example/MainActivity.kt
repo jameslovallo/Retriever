@@ -158,6 +158,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenStorage = viewModel::openStorage,
                             onOpenHome = viewModel::openHome,
+                            onRefreshCurrentLocation = viewModel::refreshCurrentLocation,
                             onOpenBreadcrumbDirectory = viewModel::openBreadcrumbDirectory,
                             onOpenEntry = { entry ->
                                 viewModel.openEntry(entry) { singleFile ->

@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -904,6 +905,7 @@ class ExampleRobolectricTest {
         val sampleFile = File(internalRoot, "RoverGridSample_${System.currentTimeMillis()}.txt").apply {
             writeText("hello")
         }
+        val refreshedFile = File(internalRoot, "000RoverRefresh_${System.currentTimeMillis()}.txt")
 
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
@@ -915,6 +917,16 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithTag("file_grid_view").assertIsDisplayed()
                 composeRule.onNodeWithTag("file_list_view").assertDoesNotExist()
+
+                refreshedFile.writeText("refreshed")
+                composeRule.onNodeWithTag("directory_pull_to_refresh")
+                    .performTouchInput { swipeDown() }
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    runCatching {
+                        composeRule.onNodeWithText(refreshedFile.name).assertIsDisplayed()
+                        true
+                    }.getOrDefault(false)
+                }
 
                 // Hovering a grid item highlights via thumbnail border instead of card background
                 val borderMatcher = SemanticsMatcher.expectValue(
@@ -947,9 +959,44 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("file_list_view").assertIsDisplayed()
                 composeRule.onNodeWithText(sampleFile.name).assertIsDisplayed()
                 composeRule.onNodeWithText("5 B").assertDoesNotExist()
+
+                composeRule.onNodeWithTag("view_sort_button").performClick()
+                composeRule.onNodeWithTag("view_mode_icon").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
             }
         } finally {
             sampleFile.delete()
+            refreshedFile.delete()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun remoteDirectoryListingRefreshesNewContents() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val repo = app.repository
+        val provider = RcloneProviderCatalog.findById("local")!!
+        val remote = runBlocking {
+            repo.mountNewRemote(
+                provider = provider,
+                volumeName = "Refresh Remote ${System.currentTimeMillis()}",
+                accountLabel = "refresh",
+                configFields = emptyMap()
+            ).getOrThrow()
+        }
+        val remoteRoot = repo.rcloneEngine.getLocalMountDir(remote.id)
+        val refreshedFile = File(remoteRoot, "RefreshMarker.txt")
+
+        try {
+            assertTrue(repo.listSafChildrenSync("${remote.id}:").isEmpty())
+            refreshedFile.writeText("remote refresh")
+            val refreshedItems = repo.listSafChildrenSync("${remote.id}:")
+            assertTrue(refreshedItems.any { it.name == refreshedFile.name })
+        } finally {
+            refreshedFile.delete()
+            runBlocking { repo.unmountAndDeleteRemote(remote.id) }
         }
     }
 

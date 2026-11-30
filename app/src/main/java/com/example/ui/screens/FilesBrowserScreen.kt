@@ -88,6 +88,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -180,6 +181,7 @@ fun FilesBrowserScreen(
     onOpenPinnedFavorite: (PinnedFavorite) -> Unit,
     onOpenStorage: (StorageVolumeInfo) -> Unit,
     onOpenHome: () -> Unit,
+    onRefreshCurrentLocation: () -> Unit,
     onStorageLongPress: (StorageVolumeInfo) -> Unit = {},
     onOpenBreadcrumbDirectory: (StorageVolumeInfo, String, List<Pair<String, String>>) -> Unit,
     onOpenEntry: (BrowserEntry) -> Unit,
@@ -467,48 +469,63 @@ fun FilesBrowserScreen(
 
                         else -> {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                if (state.isBusy || state.isLoading) {
+                                if (state.isBusy) {
                                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 }
-                                if (state.entries.isEmpty() && !state.isLoading) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .testTag("empty_folder_state"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                PullToRefreshBox(
+                                    isRefreshing = state.isLoading,
+                                    onRefresh = onRefreshCurrentLocation,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .testTag("directory_pull_to_refresh")
+                                ) {
+                                    if (state.entries.isEmpty() && !state.isLoading) {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .testTag("empty_folder_state"),
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.FolderOff,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(40.dp)
-                                            )
-                                            Text(
-                                                text = "Empty",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    DirectoryEntriesView(
-                                        entries = state.entries,
-                                        viewMode = state.viewMode,
-                                        selectedIds = state.selectedIds,
-                                        thumbnailManager = thumbnailManager,
-                                        onEntryTap = { entry ->
-                                            if (state.selectedIds.isNotEmpty()) {
-                                                onToggleSelection(entry.id)
-                                            } else {
-                                                onOpenEntry(entry)
+                                            item {
+                                                Box(
+                                                    modifier = Modifier.fillParentMaxSize(),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.FolderOff,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(40.dp)
+                                                        )
+                                                        Text(
+                                                            text = "Empty",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
                                             }
-                                        },
-                                        onSelectionChanged = onSetSelection
-                                    )
+                                        }
+                                    } else {
+                                        DirectoryEntriesView(
+                                            entries = state.entries,
+                                            viewMode = state.viewMode,
+                                            selectedIds = state.selectedIds,
+                                            thumbnailManager = thumbnailManager,
+                                            onEntryTap = { entry ->
+                                                if (state.selectedIds.isNotEmpty()) {
+                                                    onToggleSelection(entry.id)
+                                                } else {
+                                                    onOpenEntry(entry)
+                                                }
+                                            },
+                                            onSelectionChanged = onSetSelection
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1613,7 +1630,7 @@ private fun EntryGridTile(
             cornerRadius = 18.dp,
             isSelected = isSelected,
             isActiveOrHovered = isActiveOrHovered,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier.fillMaxWidth(0.88f)
         )
         Text(
             text = entry.name,
