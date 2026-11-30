@@ -1630,7 +1630,7 @@ private fun EntryGridTile(
             cornerRadius = 18.dp,
             isSelected = isSelected,
             isActiveOrHovered = isActiveOrHovered,
-            modifier = Modifier.fillMaxWidth(0.88f)
+            modifier = Modifier.padding(horizontal = 2.dp)
         )
         Text(
             text = entry.name,
