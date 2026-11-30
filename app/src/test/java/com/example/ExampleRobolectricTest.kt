@@ -1023,9 +1023,12 @@ class ExampleRobolectricTest {
                     com.example.ui.components.ThumbnailBorderActiveKey,
                     true
                 )
-                composeRule.onNodeWithText(sampleFile.name).performMouseInput {
-                    enter(center)
-                }
+                composeRule
+                    .onNodeWithTag(
+                        "grid_entry_label_${refreshedFile.name}",
+                        useUnmergedTree = true
+                    )
+                    .performMouseInput { enter(center) }
                 composeRule.waitForIdle()
                 composeRule.onAllNodes(borderMatcher).fetchSemanticsNodes().let { nodes ->
                     assertTrue(nodes.isNotEmpty())
