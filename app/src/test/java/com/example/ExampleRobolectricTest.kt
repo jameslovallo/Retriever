@@ -820,11 +820,11 @@ class ExampleRobolectricTest {
                 composeRule.waitUntil(timeoutMillis = 3_000) {
                     composeRule.onAllNodesWithTag("Internal storage").fetchSemanticsNodes().isNotEmpty() ||
                         runCatching {
-                            composeRule.onNodeWithText("Save to Rover").assertExists()
+                            composeRule.onNodeWithText("Save").assertExists()
                             true
                         }.getOrDefault(false)
                 }
-                composeRule.onNodeWithText("Save to Rover").assertIsDisplayed()
+                composeRule.onNodeWithText("Save").assertIsDisplayed()
                 composeRule.onNodeWithText("Internal storage").assertIsDisplayed()
                 composeRule.onNodeWithText("Internal storage").performClick()
                 composeRule.waitUntil(timeoutMillis = 2_000) {
