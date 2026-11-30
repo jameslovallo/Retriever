@@ -562,7 +562,7 @@ class ExampleRobolectricTest {
             assertEquals(listOf("drv1" to "fresh_tok"), updatedTokens)
 
             // 2. Top-level Drive listing
-            val rootItems = client.listDirectorySync("drv1", cfg, "")
+            val rootItems = requireNotNull(client.listDirectorySync("drv1", cfg, ""))
             assertEquals(2, rootItems.size)
             assertTrue(rootItems[0].isDirectory)
             assertEquals("Photos", rootItems[0].name)
