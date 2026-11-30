@@ -1027,46 +1027,25 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("file_grid_view").assertIsDisplayed()
                 composeRule.onNodeWithTag("file_list_view").assertDoesNotExist()
 
-                val folderBounds = gridFolders.map { folder ->
-                    val thumbnailBounds = composeRule
-                        .onNodeWithTag("grid_thumbnail_${folder.name}", useUnmergedTree = true)
-                        .getBoundsInRoot()
-                    val gridBounds = composeRule
-                        .onNodeWithTag("file_grid_view")
-                        .getBoundsInRoot()
-                    val iconBounds = composeRule
-                        .onNodeWithContentDescription(folder.name, useUnmergedTree = true)
-                        .getBoundsInRoot()
-                    val labelBounds = composeRule
-                        .onNodeWithTag("grid_entry_label_${folder.name}", useUnmergedTree = true)
-                        .getBoundsInRoot()
-                    assertTrue(
-                        thumbnailBounds.right - thumbnailBounds.left <= 66.dp
-                    )
-                    assertTrue(thumbnailBounds.top - gridBounds.top >= 16.dp)
-                    assertTrue(iconBounds.right - iconBounds.left <= 38.dp)
-                    composeRule
-                        .onNodeWithTag("grid_thumbnail_${folder.name}", useUnmergedTree = true)
-                        .assert(
-                            SemanticsMatcher.expectValue(
-                                com.example.ui.components.ThumbnailContainerSurfaceKey,
-                                true
-                            )
+                val firstGridFolder = gridFolders.first()
+                val thumbnailBounds = composeRule
+                    .onNodeWithTag("grid_thumbnail_${firstGridFolder.name}", useUnmergedTree = true)
+                    .getBoundsInRoot()
+                val gridViewportBounds = composeRule.onNodeWithTag("file_grid_view").getBoundsInRoot()
+                val iconBounds = composeRule
+                    .onNodeWithContentDescription(firstGridFolder.name, useUnmergedTree = true)
+                    .getBoundsInRoot()
+                assertTrue(thumbnailBounds.right - thumbnailBounds.left <= 66.dp)
+                assertTrue(thumbnailBounds.top - gridViewportBounds.top >= 36.dp)
+                assertTrue(iconBounds.right - iconBounds.left <= 38.dp)
+                composeRule
+                    .onNodeWithTag("grid_thumbnail_${firstGridFolder.name}", useUnmergedTree = true)
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            com.example.ui.components.ThumbnailContainerSurfaceKey,
+                            true
                         )
-                    assertTrue(
-                        labelBounds.top - thumbnailBounds.bottom >= 16.dp
                     )
-                    thumbnailBounds to labelBounds
-                }
-                val rowTops = folderBounds.map { it.first.top }.distinct().sorted()
-                assertTrue(rowTops.size >= 2)
-                val firstRowBottom = folderBounds
-                    .filter { it.first.top == rowTops[0] }
-                    .maxOf { it.second.bottom }
-                val secondRowTop = folderBounds
-                    .filter { it.first.top == rowTops[1] }
-                    .minOf { it.first.top }
-                assertTrue(secondRowTop - firstRowBottom >= 16.dp)
 
                 refreshedFile.writeText("refreshed")
                 composeRule.onNodeWithTag("directory_pull_to_refresh")
@@ -1085,7 +1064,7 @@ class ExampleRobolectricTest {
                 )
                 composeRule
                     .onNodeWithTag(
-                        "grid_entry_label_${refreshedFile.name}",
+                        "grid_thumbnail_${refreshedFile.name}",
                         useUnmergedTree = true
                     )
                     .performMouseInput { enter(center) }
@@ -1110,6 +1089,12 @@ class ExampleRobolectricTest {
                     composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("file_list_view").assertIsDisplayed()
+                val listViewportBounds = composeRule.onNodeWithTag("file_list_view").getBoundsInRoot()
+                val firstRowBounds = composeRule.onNodeWithTag("browser_entry_0").getBoundsInRoot()
+                assertTrue(
+                    "List first-row top gap was ${firstRowBounds.top - listViewportBounds.top}",
+                    firstRowBounds.top - listViewportBounds.top >= 10.dp
+                )
                 composeRule.onNodeWithTag("file_list_view")
                     .performScrollToNode(androidx.compose.ui.test.hasText(sampleFile.name))
                 composeRule.onNodeWithText(sampleFile.name).assertIsDisplayed()

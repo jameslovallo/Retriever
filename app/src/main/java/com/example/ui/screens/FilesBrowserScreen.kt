@@ -1358,9 +1358,7 @@ private fun SearchResultsView(
     onSelectionChanged: (Set<String>) -> Unit
 ) {
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val gridTopPadding = with(LocalDensity.current) {
-        MaterialTheme.typography.labelMedium.lineHeight.toDp()
-    }
+    val gridTopPadding = 36.dp
 
     if (query.isBlank()) {
         Box(
@@ -1436,7 +1434,7 @@ private fun SearchResultsView(
             contentPadding = PaddingValues(
                 start = 8.dp,
                 end = 8.dp,
-                top = 6.dp,
+                top = 10.dp,
                 bottom = 92.dp + navBottomPadding
             ),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1681,9 +1679,7 @@ private fun DirectoryEntriesView(
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val gridTopPadding = with(LocalDensity.current) {
-        MaterialTheme.typography.labelMedium.lineHeight.toDp()
-    }
+    val gridTopPadding = 36.dp
 
     val currentEntries by rememberUpdatedState(entries)
     val currentSelectedIds by rememberUpdatedState(selectedIds)
@@ -1826,7 +1822,7 @@ private fun DirectoryEntriesView(
             contentPadding = PaddingValues(
                 start = 8.dp,
                 end = 8.dp,
-                top = 4.dp,
+                top = 10.dp,
                 bottom = 92.dp + navBottomPadding
             ),
             verticalArrangement = Arrangement.spacedBy(2.dp)
