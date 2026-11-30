@@ -25,6 +25,10 @@ class RoverApplication : Application() {
         ThumbnailManager(applicationContext, repository)
     }
 
+    val fileViewerRepository: com.example.viewer.FileViewerRepository by lazy {
+        com.example.viewer.FileViewerRepository(applicationContext, repository)
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()

@@ -76,9 +76,11 @@ import com.example.model.ShortcutType
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.ui.RoverUiState
+import com.example.ui.components.FileViewerDialog
 import com.example.ui.components.MountProviderSheet
 import com.example.ui.components.VolumeManageSheet
 import com.example.ui.components.iconForProvider
+import com.example.viewer.FileViewerRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +90,7 @@ import kotlinx.coroutines.withContext
 fun RoverHomeScreen(
     uiState: RoverUiState,
     thumbnailManager: ThumbnailManager,
+    viewerRepository: FileViewerRepository,
     onOpenCategory: (ShortcutType) -> Unit,
     onOpenPinnedFavorite: (PinnedFavorite) -> Unit,
     onOpenStorage: (StorageVolumeInfo) -> Unit,
@@ -142,6 +145,8 @@ fun RoverHomeScreen(
     onSyncVolume: (MountedRemote) -> Unit,
     onAddSecondAccountFromVolume: (MountedRemote) -> Unit,
     onDeleteVolume: (MountedRemote) -> Unit,
+    onNavigateViewer: (Int) -> Unit = {},
+    onDismissViewer: () -> Unit = {},
     onBuildExportRcloneConfig: suspend () -> String = { "" },
     onShowMessage: (String) -> Unit = {},
     onClearStatus: () -> Unit,
@@ -419,6 +424,28 @@ fun RoverHomeScreen(
                 onBrowseRemoteVolume(vol)
             },
             onDelete = onDeleteVolume
+        )
+    }
+
+    uiState.viewer?.let { viewerState ->
+        FileViewerDialog(
+            state = viewerState,
+            viewerRepository = viewerRepository,
+            thumbnailManager = thumbnailManager,
+            onNavigateDelta = onNavigateViewer,
+            onOpenWith = { entry ->
+                onOpenSingleFile(entry) { intent ->
+                    runCatching { context.startActivity(intent) }
+                }
+            },
+            onShare = { entry ->
+                onShareEntries(listOf(entry)) { intent ->
+                    runCatching { context.startActivity(intent) }
+                }
+            },
+            onExtractArchive = onExtractArchive,
+            onShowMessage = onShowMessage,
+            onDismiss = onDismissViewer
         )
     }
 }

@@ -149,21 +149,18 @@ class MainActivity : ComponentActivity() {
                         RoverHomeScreen(
                             uiState = uiState,
                             thumbnailManager = viewModel.thumbnailManager,
+                            viewerRepository = viewModel.fileViewerRepository,
                             onOpenCategory = viewModel::openCategory,
                             onOpenPinnedFavorite = { fav ->
                                 viewModel.openPinnedFavorite(fav) { singleFile ->
-                                    viewModel.openSingleFile(singleFile) { viewIntent ->
-                                        runCatching { context.startActivity(viewIntent) }
-                                    }
+                                    viewModel.openFileViewer(singleFile)
                                 }
                             },
                             onOpenStorage = viewModel::openStorage,
                             onOpenBreadcrumbDirectory = viewModel::openBreadcrumbDirectory,
                             onOpenEntry = { entry ->
                                 viewModel.openEntry(entry) { singleFile ->
-                                    viewModel.openSingleFile(singleFile) { viewIntent ->
-                                        runCatching { context.startActivity(viewIntent) }
-                                    }
+                                    viewModel.openFileViewer(singleFile)
                                 }
                             },
                             onNavigateUp = viewModel::navigateUp,
@@ -223,6 +220,8 @@ class MainActivity : ComponentActivity() {
                             onSyncVolume = viewModel::syncVolumeNow,
                             onAddSecondAccountFromVolume = viewModel::addSecondAccountForVolume,
                             onDeleteVolume = viewModel::unmountAndDelete,
+                            onNavigateViewer = viewModel::navigateViewer,
+                            onDismissViewer = viewModel::closeViewer,
                             onBuildExportRcloneConfig = viewModel::exportRcloneConfig,
                             onShowMessage = viewModel::showStatusMessage,
                             onClearStatus = viewModel::clearStatusMessage

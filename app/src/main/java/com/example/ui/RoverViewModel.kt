@@ -36,6 +36,8 @@ import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
+import com.example.viewer.FileViewerRepository
+import com.example.viewer.FileViewerState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -140,6 +142,7 @@ data class RoverUiState(
     val runtimeInfo: RcloneRuntimeInfo? = null,
     val authFlow: AuthFlowState = AuthFlowState(),
     val managingVolume: MountedRemote? = null,
+    val viewer: FileViewerState? = null,
     val statusMessage: String? = null,
     val browser: FileBrowserState = FileBrowserState()
 )
@@ -149,6 +152,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as RoverApplication
     private val repository: RemoteRepository = app.repository
     val fileBrowserRepository: FileBrowserRepository = app.fileBrowserRepository
+    val fileViewerRepository: FileViewerRepository = app.fileViewerRepository
     val thumbnailManager: ThumbnailManager = app.thumbnailManager
     private val preferences = RoverPreferences(application)
 
@@ -156,6 +160,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _runtimeInfo = MutableStateFlow(repository.getRuntimeInfo())
     private val _authFlow = MutableStateFlow(AuthFlowState())
     private val _managingVolumeId = MutableStateFlow<String?>(null)
+    private val _viewerState = MutableStateFlow<FileViewerState?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
     private val _googleDriveSaf = MutableStateFlow(SafDriveBridge.detectGoogleDriveSaf(application))
 
@@ -256,11 +261,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<RoverUiState> = combine(
         remotesUiFlow,
         _authFlow,
-        _managingVolumeId,
+        combine(_managingVolumeId, _viewerState) { mId, viewer -> mId to viewer },
         _statusMessage,
         browserUiFlow
-    ) { remCore, auth, managingId, msg, browser ->
+    ) { remCore, auth, manageAndViewer, msg, browser ->
         val (providersList, remotes, runtime) = remCore
+        val (managingId, viewer) = manageAndViewer
         RoverUiState(
             providers = providersList,
             mountedRemotes = remotes,
@@ -268,6 +274,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             runtimeInfo = runtime,
             authFlow = auth,
             managingVolume = remotes.firstOrNull { it.id == managingId },
+            viewer = viewer,
             statusMessage = msg,
             browser = browser
         )
@@ -979,6 +986,30 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             sortConfig = SortConfig(FileSortField.NAME, true),
             showHidden = _showHidden.value
         ).filter { it.isDirectory }
+    }
+
+    fun openFileViewer(entry: BrowserEntry) {
+        if (entry.isDirectory) return
+        val pool = if (_isGlobalSearchActive.value) {
+            _searchGroups.value.flatMap { it.entries }
+        } else {
+            _entries.value
+        }.filter { !it.isDirectory }
+        val items = if (pool.any { it.id == entry.id }) pool else listOf(entry)
+        val idx = items.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
+        _viewerState.value = FileViewerState(items = items, currentIndex = idx)
+    }
+
+    fun navigateViewer(delta: Int) {
+        _viewerState.update { cur ->
+            cur ?: return@update null
+            val nextIdx = (cur.currentIndex + delta).coerceIn(0, (cur.items.size - 1).coerceAtLeast(0))
+            cur.copy(currentIndex = nextIdx)
+        }
+    }
+
+    fun closeViewer() {
+        _viewerState.value = null
     }
 
     // --- Remotes Management ---

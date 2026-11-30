@@ -1008,4 +1008,248 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("close_remotes_sheet_button").assertIsDisplayed()
         }
     }
+
+    @Test
+    fun viewerFormatDetectorClassifiesMediaDocumentsArchivesAndFallback() {
+        fun entry(name: String, mime: String = "*/*", ext: String = name.substringAfterLast('.', "")) =
+            BrowserEntry(
+                id = "local:/tmp/$name",
+                name = name,
+                path = "/tmp/$name",
+                isDirectory = false,
+                sizeBytes = 128L,
+                createdAtMs = 1L,
+                lastModifiedMs = 1L,
+                lastAccessedMs = 1L,
+                mimeType = mime,
+                extension = ext,
+                storageId = "local_internal",
+                storageKind = StorageKind.INTERNAL
+            )
+
+        assertEquals(
+            com.example.viewer.ViewerContentKind.IMAGE,
+            com.example.viewer.ViewerFormatDetector.classify(entry("photo.jpg", "image/jpeg"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.IMAGE,
+            com.example.viewer.ViewerFormatDetector.classify(entry("poster.webp"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.VIDEO,
+            com.example.viewer.ViewerFormatDetector.classify(entry("clip.mp4", "video/mp4"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.AUDIO,
+            com.example.viewer.ViewerFormatDetector.classify(entry("track.flac", "audio/flac"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.PDF,
+            com.example.viewer.ViewerFormatDetector.classify(entry("manual.pdf", "application/pdf"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.TEXT,
+            com.example.viewer.ViewerFormatDetector.classify(entry("config.json"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.TEXT,
+            com.example.viewer.ViewerFormatDetector.classify(entry("README", "application/octet-stream", ""))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.ARCHIVE,
+            com.example.viewer.ViewerFormatDetector.classify(entry("bundle.zip"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.ARCHIVE,
+            com.example.viewer.ViewerFormatDetector.classify(entry("backup.tar.gz", "application/octet-stream", "gz"))
+        )
+        assertEquals(
+            com.example.viewer.ViewerContentKind.UNSUPPORTED,
+            com.example.viewer.ViewerFormatDetector.classify(entry("blueprint.dwg", "application/octet-stream"))
+        )
+    }
+
+    @Test
+    fun fileViewerRepositoryStreamsTextAndArchiveEntriesWithoutExtractingToDisk(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val dir = File(app.cacheDir, "viewer_repo_test_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val viewerRepo = app.fileViewerRepository
+            val textFile = File(dir, "notes.csv").apply {
+                writeText("id,name\n1,Alpha\n2,Beta\n3,Gamma\n")
+            }
+            val textEntry = BrowserEntry(
+                id = "local:${textFile.absolutePath}",
+                name = textFile.name,
+                path = textFile.absolutePath,
+                isDirectory = false,
+                sizeBytes = textFile.length(),
+                createdAtMs = textFile.lastModified(),
+                lastModifiedMs = textFile.lastModified(),
+                lastAccessedMs = textFile.lastModified(),
+                mimeType = "text/csv",
+                extension = "csv",
+                storageId = "local_internal",
+                storageKind = StorageKind.INTERNAL
+            )
+            val resolvedText = viewerRepo.resolveSource(textEntry).getOrThrow()
+            val fullText = viewerRepo.loadTextPreview(resolvedText).getOrThrow()
+            assertFalse(fullText.isTruncated)
+            assertEquals(listOf("id,name", "1,Alpha", "2,Beta", "3,Gamma"), fullText.lines)
+
+            val truncatedText = viewerRepo.loadTextPreview(resolvedText, maxLines = 2).getOrThrow()
+            assertTrue(truncatedText.isTruncated)
+            assertEquals(2, truncatedText.lines.size)
+
+            val zipFile = File(dir, "pack.zip")
+            java.util.zip.ZipOutputStream(zipFile.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("docs/"))
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("docs/readme.txt"))
+                zos.write("hello zip".toByteArray())
+                zos.closeEntry()
+            }
+            val zipEntry = BrowserEntry(
+                id = "local:${zipFile.absolutePath}",
+                name = zipFile.name,
+                path = zipFile.absolutePath,
+                isDirectory = false,
+                sizeBytes = zipFile.length(),
+                createdAtMs = zipFile.lastModified(),
+                lastModifiedMs = zipFile.lastModified(),
+                lastAccessedMs = zipFile.lastModified(),
+                mimeType = "application/zip",
+                extension = "zip",
+                storageId = "local_internal",
+                storageKind = StorageKind.INTERNAL
+            )
+            val resolvedZip = viewerRepo.resolveSource(zipEntry).getOrThrow()
+            val zipPreview = viewerRepo.loadArchivePreview(resolvedZip).getOrThrow()
+            assertEquals("ZIP", zipPreview.formatLabel)
+            assertEquals(9L, zipPreview.totalUncompressedBytes)
+            assertTrue(zipPreview.entries.any { it.name == "docs" && it.isDirectory })
+            assertTrue(zipPreview.entries.any { it.name == "docs/readme.txt" && !it.isDirectory && it.sizeBytes == 9L })
+            assertFalse(File(dir, "docs").exists())
+
+            val tarGzFile = File(dir, "snapshot.tar.gz")
+            java.util.zip.GZIPOutputStream(tarGzFile.outputStream()).use { gz ->
+                val payload = "tar-content".toByteArray(Charsets.UTF_8)
+                val header = ByteArray(512)
+                "hello.txt".toByteArray(Charsets.US_ASCII).copyInto(header, 0)
+                "0000644\u0000".toByteArray(Charsets.US_ASCII).copyInto(header, 100)
+                "0000000\u0000".toByteArray(Charsets.US_ASCII).copyInto(header, 108)
+                "0000000\u0000".toByteArray(Charsets.US_ASCII).copyInto(header, 116)
+                payload.size.toString(8).padStart(11, '0').toByteArray(Charsets.US_ASCII).copyInto(header, 124)
+                header[135] = 0
+                "00000000000\u0000".toByteArray(Charsets.US_ASCII).copyInto(header, 136)
+                for (i in 148 until 156) header[i] = ' '.code.toByte()
+                header[156] = '0'.code.toByte()
+                "ustar".toByteArray(Charsets.US_ASCII).copyInto(header, 257)
+                val checksum = header.sumOf { it.toInt() and 0xFF }
+                checksum.toString(8).padStart(6, '0').toByteArray(Charsets.US_ASCII).copyInto(header, 148)
+                header[154] = 0
+                header[155] = ' '.code.toByte()
+
+                gz.write(header)
+                val padded = ByteArray(512)
+                payload.copyInto(padded, 0)
+                gz.write(padded)
+                gz.write(ByteArray(1024))
+            }
+            val tarGzEntry = BrowserEntry(
+                id = "local:${tarGzFile.absolutePath}",
+                name = tarGzFile.name,
+                path = tarGzFile.absolutePath,
+                isDirectory = false,
+                sizeBytes = tarGzFile.length(),
+                createdAtMs = tarGzFile.lastModified(),
+                lastModifiedMs = tarGzFile.lastModified(),
+                lastAccessedMs = tarGzFile.lastModified(),
+                mimeType = "application/gzip",
+                extension = "gz",
+                storageId = "local_internal",
+                storageKind = StorageKind.INTERNAL
+            )
+            val resolvedTar = viewerRepo.resolveSource(tarGzEntry).getOrThrow()
+            val tarPreview = viewerRepo.loadArchivePreview(resolvedTar).getOrThrow()
+            assertEquals("TAR.GZ", tarPreview.formatLabel)
+            assertEquals(11L, tarPreview.totalUncompressedBytes)
+            assertEquals(listOf("hello.txt"), tarPreview.entries.map { it.name })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun fileViewerOpensTextArchiveAndFallbackWithSiblingNavigation() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val folder = File(internalRoot, "RoverViewerSuite_${System.currentTimeMillis()}").apply { mkdirs() }
+        File(folder, "alpha.txt").writeText("First line from Rover")
+        val zipFile = File(folder, "beta.zip")
+        java.util.zip.ZipOutputStream(zipFile.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("inside.txt"))
+            zos.write("zip body".toByteArray())
+            zos.closeEntry()
+        }
+        File(folder, "omega.dwg").writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view")
+                    .performScrollToNode(androidx.compose.ui.test.hasText(folder.name))
+                composeRule.onNodeWithText(folder.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    runCatching {
+                        composeRule.onNodeWithText("alpha.txt").assertExists()
+                        true
+                    }.getOrDefault(false)
+                }
+                composeRule.onNodeWithText("alpha.txt").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("viewer_text_surface").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_viewer_dialog").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_text_surface").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_open_with_button").assertIsDisplayed()
+                composeRule.onNodeWithText("First line from Rover").assertIsDisplayed()
+
+                composeRule.onNodeWithTag("viewer_next_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("viewer_archive_surface").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("viewer_archive_surface").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_archive_extract_button").assertIsDisplayed()
+                composeRule.onNodeWithText("inside.txt").assertIsDisplayed()
+
+                composeRule.onNodeWithTag("viewer_next_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("viewer_unsupported_surface").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("viewer_unsupported_surface").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_fallback_open_with").assertIsDisplayed()
+
+                composeRule.onNodeWithTag("viewer_close_button").performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("file_viewer_dialog").assertDoesNotExist()
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
 }
