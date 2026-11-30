@@ -594,7 +594,7 @@ private fun RemoteProviderRowCard(
                 Box(contentAlignment = Alignment.Center) {
                     ProviderIcon(
                         provider = provider,
-                        tint = provider.accentColor,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }

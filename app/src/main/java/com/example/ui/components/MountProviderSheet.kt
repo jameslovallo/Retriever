@@ -120,15 +120,15 @@ fun MountProviderSheet(
                         }
                     }
                     Surface(
-                        color = provider.accentColor.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             ProviderIcon(
                                 provider = provider,
                                 contentDescription = provider.displayName,
-                                tint = provider.accentColor
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

@@ -106,13 +106,13 @@ fun StorageIcon(
 }
 
 val ThumbnailBorderActiveKey = SemanticsPropertyKey<Boolean>("ThumbnailBorderActive")
+val ThumbnailContainerSurfaceKey = SemanticsPropertyKey<Boolean>("ThumbnailContainerSurface")
 
 @Composable
 fun FileThumbnailBox(
     entry: BrowserEntry,
     thumbnailManager: ThumbnailManager,
     size: Dp? = 46.dp,
-    cornerRadius: Dp = 14.dp,
     isSelected: Boolean = false,
     isActiveOrHovered: Boolean = false,
     modifier: Modifier = Modifier
@@ -127,7 +127,6 @@ fun FileThumbnailBox(
         }
     }
 
-    val shape = RoundedCornerShape(cornerRadius)
     val loaded = thumb
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
@@ -142,20 +141,22 @@ fun FileThumbnailBox(
             .aspectRatio(1f)
     }
 
-    BoxWithConstraints(modifier = sizedModifier) {
+    BoxWithConstraints(
+        modifier = sizedModifier.semantics {
+            set(ThumbnailBorderActiveKey, borderColor != null)
+            set(ThumbnailContainerSurfaceKey, true)
+        }
+    ) {
         val effectiveSize = size ?: maxWidth.coerceAtLeast(48.dp)
+        val containerCornerRadius = effectiveSize * (1f / 3f)
+        val shape = RoundedCornerShape(containerCornerRadius)
+        val thumbnailInset = (effectiveSize * 0.06f).coerceIn(2.dp, 4.dp)
+        val thumbnailCornerRadius = (containerCornerRadius - thumbnailInset).coerceAtLeast(0.dp)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(
-                    if (size == null) {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    } else {
-                        Color.Transparent
-                    }
-                )
-                .semantics { set(ThumbnailBorderActiveKey, borderColor != null) }
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 .then(
                     if (borderColor != null) {
                         Modifier.border(
@@ -176,7 +177,8 @@ fun FileThumbnailBox(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(shape)
+                        .padding(thumbnailInset)
+                        .clip(RoundedCornerShape(thumbnailCornerRadius))
                 )
                 if (entry.mimeType.startsWith("video/")) {
                     Surface(
@@ -196,14 +198,12 @@ fun FileThumbnailBox(
                 }
             } else {
                 val (icon, tint) = fallbackFileIconAndTint(entry)
-                val iconRatio = if (size == null) 0.78f else 0.68f
-                val minimumIconSize = if (size == null) 26.dp else 18.dp
                 Icon(
                     imageVector = icon,
                     contentDescription = entry.name,
                     tint = tint,
                     modifier = Modifier.size(
-                        (effectiveSize * iconRatio).coerceIn(minimumIconSize, 82.dp)
+                        (effectiveSize * 0.56f).coerceIn(18.dp, 82.dp)
                     )
                 )
             }

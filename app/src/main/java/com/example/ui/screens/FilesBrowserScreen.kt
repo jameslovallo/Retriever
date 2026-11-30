@@ -1586,9 +1586,9 @@ private fun EntryListRow(
             entry = entry,
             thumbnailManager = thumbnailManager,
             size = 46.dp,
-            cornerRadius = 12.dp,
             isSelected = isSelected,
-            isActiveOrHovered = isActiveOrHovered
+            isActiveOrHovered = isActiveOrHovered,
+            modifier = Modifier.testTag("list_thumbnail_${entry.name}")
         )
         Text(
             text = entry.name,
@@ -1649,7 +1649,6 @@ private fun EntryGridTile(
             entry = entry,
             thumbnailManager = thumbnailManager,
             size = 64.dp,
-            cornerRadius = 10.dp,
             isSelected = isSelected,
             isActiveOrHovered = isActiveOrHovered,
             modifier = Modifier

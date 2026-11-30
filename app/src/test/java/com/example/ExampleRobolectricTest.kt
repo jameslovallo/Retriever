@@ -1044,7 +1044,15 @@ class ExampleRobolectricTest {
                         thumbnailBounds.right - thumbnailBounds.left <= 66.dp
                     )
                     assertTrue(thumbnailBounds.top - gridBounds.top >= 16.dp)
-                    assertTrue(iconBounds.right - iconBounds.left <= 44.dp)
+                    assertTrue(iconBounds.right - iconBounds.left <= 38.dp)
+                    composeRule
+                        .onNodeWithTag("grid_thumbnail_${folder.name}", useUnmergedTree = true)
+                        .assert(
+                            SemanticsMatcher.expectValue(
+                                com.example.ui.components.ThumbnailContainerSurfaceKey,
+                                true
+                            )
+                        )
                     assertTrue(
                         labelBounds.top - thumbnailBounds.bottom >= 16.dp
                     )
@@ -1105,6 +1113,21 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("file_list_view")
                     .performScrollToNode(androidx.compose.ui.test.hasText(sampleFile.name))
                 composeRule.onNodeWithText(sampleFile.name).assertIsDisplayed()
+                val listThumbnail = composeRule
+                    .onNodeWithTag("list_thumbnail_${sampleFile.name}", useUnmergedTree = true)
+                listThumbnail
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            com.example.ui.components.ThumbnailContainerSurfaceKey,
+                            true
+                        )
+                    )
+                val listThumbnailBounds = listThumbnail.getBoundsInRoot()
+                assertTrue(listThumbnailBounds.right - listThumbnailBounds.left <= 48.dp)
+                val listIconBounds = composeRule
+                    .onNodeWithContentDescription(sampleFile.name, useUnmergedTree = true)
+                    .getBoundsInRoot()
+                assertTrue(listIconBounds.right - listIconBounds.left <= 28.dp)
                 composeRule.onNodeWithText("5 B").assertDoesNotExist()
 
                 composeRule.onNodeWithTag("view_sort_button").performClick()
