@@ -553,7 +553,7 @@ private fun RemotesListContent(
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        items(providers, key = { it.id }) { provider ->
+        items(providers.sortedBy { it.displayName.lowercase() }, key = { it.id }) { provider ->
             RemoteProviderRowCard(
                 provider = provider,
                 onClick = { onProviderClick(provider) }

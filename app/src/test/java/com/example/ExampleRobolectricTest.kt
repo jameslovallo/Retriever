@@ -118,7 +118,9 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("storages_sheet_title").assertTextEquals("Storage")
             composeRule.onNodeWithTag("import_rclone_config_button").assertIsDisplayed()
             composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
-            composeRule.onNodeWithTag("provider_card_drive").assertIsDisplayed()
+            val firstProviderTop = composeRule.onNodeWithTag("provider_card_fichier").getBoundsInRoot().top
+            val secondProviderTop = composeRule.onNodeWithTag("provider_card_netstorage").getBoundsInRoot().top
+            assertTrue(firstProviderTop < secondProviderTop)
             composeRule.onNodeWithTag("provider_search_input").assertDoesNotExist()
             composeRule.onNodeWithText("Add Remote").assertDoesNotExist()
             composeRule.onNodeWithText("Mounted").assertDoesNotExist()
