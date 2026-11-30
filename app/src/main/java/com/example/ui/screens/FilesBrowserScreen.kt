@@ -951,7 +951,7 @@ private fun HomeNavigationContent(
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.storages_label),
-                    editContentDescription = "Edit remotes",
+                    editContentDescription = "Edit storages",
                     onEditClick = onEditRemotesClick,
                     titleTag = "${tagPrefix}remotes_header",
                     editTag = "${tagPrefix}edit_remotes_button",

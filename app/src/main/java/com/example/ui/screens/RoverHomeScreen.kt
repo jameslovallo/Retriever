@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.RcloneConfigImportResult
 import com.example.files.SafDriveBridge
 import com.example.files.ThumbnailManager
 import com.example.model.BrowserEntry
@@ -82,8 +84,10 @@ import com.example.ui.components.VolumeManageSheet
 import com.example.ui.components.iconForProvider
 import com.example.viewer.FileViewerRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,6 +154,7 @@ fun RoverHomeScreen(
     onNavigateViewer: (Int) -> Unit = {},
     onDismissViewer: () -> Unit = {},
     onBuildExportRcloneConfig: suspend () -> String = { "" },
+    onImportRcloneConfig: suspend (String) -> Result<RcloneConfigImportResult>,
     onShowMessage: (String) -> Unit = {},
     onClearStatus: () -> Unit,
     modifier: Modifier = Modifier
@@ -181,6 +186,76 @@ fun RoverHomeScreen(
                 } else {
                     onShowMessage(writeResult.exceptionOrNull()?.message ?: "Export failed")
                 }
+            }
+        }
+    }
+
+    val importConfigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val configText = try {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: throw IOException("Unable to open the selected file")
+                    }
+                } catch (error: IOException) {
+                    onShowMessage(
+                        context.getString(
+                            R.string.rclone_config_import_failed,
+                            error.message ?: "Unable to read the selected file"
+                        )
+                    )
+                    return@launch
+                } catch (error: SecurityException) {
+                    onShowMessage(
+                        context.getString(
+                            R.string.rclone_config_import_failed,
+                            error.message ?: "Permission to read the selected file was denied"
+                        )
+                    )
+                    return@launch
+                }
+
+                val result = try {
+                    onImportRcloneConfig(configText)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Result.failure(error)
+                }
+                result.fold(
+                    onSuccess = { importResult ->
+                        val message = when {
+                            importResult.importedCount == 0 -> context.getString(
+                                R.string.rclone_config_import_none,
+                                importResult.failures.firstOrNull() ?: "No remotes were imported"
+                            )
+                            importResult.failures.isEmpty() -> context.getString(
+                                R.string.rclone_config_import_success,
+                                importResult.importedCount
+                            )
+                            else -> context.getString(
+                                R.string.rclone_config_import_partial,
+                                importResult.importedCount,
+                                importResult.failures.size,
+                                importResult.failures.first()
+                            )
+                        }
+                        onShowMessage(message)
+                    },
+                    onFailure = { error ->
+                        onShowMessage(
+                            context.getString(
+                                R.string.rclone_config_import_failed,
+                                error.message ?: "Invalid rclone config"
+                            )
+                        )
+                    }
+                )
             }
         }
     }
@@ -311,7 +386,8 @@ fun RoverHomeScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.storages_label),
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.testTag("storages_sheet_title")
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -334,6 +410,17 @@ fun RoverHomeScreen(
                             Icon(
                                 imageVector = Icons.Outlined.FileDownload,
                                 contentDescription = "Export rclone config",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { importConfigLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier.testTag("import_rclone_config_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FileUpload,
+                                contentDescription = stringResource(R.string.import_rclone_config),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp)
                             )

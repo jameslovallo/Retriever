@@ -16,7 +16,12 @@
     <string name="tab_remotes_label">Remotes</string>
     <string name="internal_storage_label">Internal storage</string>
     <string name="categories_label">Favorites</string>
-    <string name="storages_label">Remotes</string>
+    <string name="storages_label">Storages</string>
+    <string name="import_rclone_config">Import rclone config</string>
+    <string name="rclone_config_import_success">Imported %1$d storage(s)</string>
+    <string name="rclone_config_import_partial">Imported %1$d storage(s); skipped %2$d: %3$s</string>
+    <string name="rclone_config_import_none">No storages imported: %1$s</string>
+    <string name="rclone_config_import_failed">Unable to import rclone config: %1$s</string>
     <string name="search_files_hint">Search</string>
     <string name="mounted_volumes_title">Mounted</string>
     <string name="mounted_volumes_empty_title">No remotes yet</string>

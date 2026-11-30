@@ -5,6 +5,7 @@ import android.provider.DocumentsContract
 import com.example.drive.GoogleDriveApiClient
 import com.example.model.MountedRemote
 import com.example.model.RcloneProvider
+import com.example.model.RcloneProviderCatalog
 import com.example.model.RemoteFileItem
 import com.example.model.VolumeSyncStatus
 import com.example.rclone.RcloneEngine
@@ -16,6 +17,16 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+
+data class RcloneConfigImportResult(
+    val importedCount: Int,
+    val failures: List<String>
+)
+
+private data class RcloneConfigSection(
+    val name: String,
+    val options: Map<String, String>
+)
 
 class RemoteRepository(
     private val context: Context,
@@ -564,6 +575,41 @@ class RemoteRepository(
     private fun isDirectDrive(entity: MountedRemoteEntity, config: Map<String, String>): Boolean =
         GoogleDriveApiClient.isGoogleIdentityDrive(entity.providerId, config)
 
+    suspend fun importRcloneConfigText(configText: String): RcloneConfigImportResult =
+        withContext(Dispatchers.IO) {
+            val sections = parseRcloneConfigSections(configText)
+            require(sections.isNotEmpty()) { "No remotes were found in this rclone config" }
+
+            var importedCount = 0
+            val failures = mutableListOf<String>()
+            sections.forEach { section ->
+                val type = section.options["type"].orEmpty()
+                if (type.isBlank()) {
+                    failures += "${section.name}: missing type"
+                    return@forEach
+                }
+
+                val provider = RcloneProviderCatalog.findById(type)
+                    ?: RcloneProviderCatalog
+                        .mergeDynamicProviders(listOf(type to "Imported from rclone config"))
+                        .first { it.id.equals(type, ignoreCase = true) }
+                val configFields = section.options.filterKeys { it != "type" }
+                mountNewRemote(
+                    provider = provider,
+                    volumeName = section.name,
+                    accountLabel = provider.displayName,
+                    configFields = configFields
+                ).fold(
+                    onSuccess = { importedCount++ },
+                    onFailure = { error ->
+                        failures += "${section.name}: ${error.message ?: "import failed"}"
+                    }
+                )
+            }
+
+            RcloneConfigImportResult(importedCount, failures)
+        }
+
     suspend fun exportRcloneConfigText(): String = withContext(Dispatchers.IO) {
         val all = remoteDao.getAll()
         if (all.isEmpty()) return@withContext ""
@@ -607,6 +653,42 @@ class RemoteRepository(
     }
 
     companion object {
+        private fun parseRcloneConfigSections(configText: String): List<RcloneConfigSection> {
+            val sections = mutableListOf<Pair<String, MutableMap<String, String>>>()
+            var currentOptions: MutableMap<String, String>? = null
+
+            configText.lineSequence().forEachIndexed { index, line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith(";")) {
+                    return@forEachIndexed
+                }
+
+                if (trimmed.startsWith("[")) {
+                    require(trimmed.endsWith("]") && trimmed.length > 2) {
+                        "Invalid section header on line ${index + 1}"
+                    }
+                    val sectionName = trimmed.substring(1, trimmed.length - 1).trim()
+                    require(sectionName.isNotEmpty()) {
+                        "Empty section name on line ${index + 1}"
+                    }
+                    val options = linkedMapOf<String, String>()
+                    currentOptions = options
+                    sections += sectionName to options
+                    return@forEachIndexed
+                }
+
+                val options = currentOptions
+                    ?: throw IllegalArgumentException("Expected a section header on line ${index + 1}")
+                val separator = trimmed.indexOf('=')
+                require(separator > 0) { "Invalid option on line ${index + 1}" }
+                val key = trimmed.substring(0, separator).trim().lowercase()
+                require(key.isNotEmpty()) { "Empty option name on line ${index + 1}" }
+                options[key] = trimmed.substring(separator + 1).trim()
+            }
+
+            return sections.map { (name, options) -> RcloneConfigSection(name, options) }
+        }
+
         fun parseDocumentId(documentId: String): Pair<String, String> {
             val idx = documentId.indexOf(':')
             return if (idx == -1) {

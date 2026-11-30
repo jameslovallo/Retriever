@@ -9,6 +9,7 @@ import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.RoverApplication
+import com.example.data.RcloneConfigImportResult
 import com.example.data.RemoteRepository
 import com.example.data.RoverPreferences
 import com.example.drive.DriveAuthOutcome
@@ -1023,6 +1024,13 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun exportRcloneConfig(): String = repository.exportRcloneConfigText()
+
+    suspend fun importRcloneConfig(configText: String): Result<RcloneConfigImportResult> =
+        try {
+            Result.success(repository.importRcloneConfigText(configText))
+        } catch (error: IllegalArgumentException) {
+            Result.failure(error)
+        }
 
     fun openProviderAuth(provider: RcloneProvider) {
         val defaults = provider.fields.filter { it.defaultValue.isNotBlank() }.associate { it.key to it.defaultValue }

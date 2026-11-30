@@ -97,12 +97,12 @@ class ExampleRobolectricTest {
             scenario.recreate()
             composeRule.waitForIdle()
 
-            // Bottom pager tabs removed; unified Home shows Favorites (2 cols) & Remotes
+            // Bottom pager tabs removed; unified Home shows Favorites (2 cols) & Storages
             composeRule.onNodeWithTag("tab_files").assertDoesNotExist()
             composeRule.onNodeWithTag("tab_remotes").assertDoesNotExist()
             composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
             composeRule.onNodeWithTag("favorites_header").assertIsDisplayed().assertTextEquals("Favorites")
-            composeRule.onNodeWithTag("remotes_header").assertIsDisplayed().assertTextEquals("Remotes")
+            composeRule.onNodeWithTag("remotes_header").assertIsDisplayed().assertTextEquals("Storages")
             composeRule.onNodeWithTag("shortcut_card_documents").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_downloads").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
@@ -111,9 +111,11 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("storage_card_internal")
                 .assertTextContains("used", substring = true, ignoreCase = true)
 
-            // Tapping Edit on Remotes heading opens simplified Remotes list (no filters/redundant headings)
+            // Tapping Edit on Storages heading opens the simplified storage list.
             composeRule.onNodeWithTag("edit_remotes_button").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("storages_sheet_title").assertTextEquals("Storages")
+            composeRule.onNodeWithTag("import_rclone_config_button").assertIsDisplayed()
             composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
             composeRule.onNodeWithTag("provider_card_drive").assertIsDisplayed()
             composeRule.onNodeWithTag("provider_search_input").assertDoesNotExist()
@@ -1001,6 +1003,36 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun importingRcloneConfigAddsRemoteAndPreservesOptions(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val repo = app.repository
+        val volumeName = "Imported Config ${System.currentTimeMillis()}"
+        var importedRemoteId: String? = null
+
+        try {
+            val result = repo.importRcloneConfigText(
+                """
+                # Imported remote
+                [$volumeName]
+                type = local
+                subpath = import-test
+                custom_option = value=with=equals
+                """.trimIndent()
+            )
+            assertEquals(1, result.importedCount)
+            assertTrue(result.failures.isEmpty())
+
+            val imported = repo.getMountedRemotesSync().single { it.volumeName == volumeName }
+            importedRemoteId = imported.id
+            val config = repo.decryptConfig(requireNotNull(repo.getRemoteEntitySync(imported.id)))
+            assertEquals("import-test", config["subpath"])
+            assertEquals("value=with=equals", config["custom_option"])
+        } finally {
+            importedRemoteId?.let { repo.unmountAndDeleteRemote(it) }
+        }
+    }
+
+    @Test
     @Config(sdk = [29])
     fun longPressingMountedRemoteOpensConfigurationAndRemotesModalExportsConfig() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
@@ -1039,7 +1071,7 @@ class ExampleRobolectricTest {
             }
             composeRule.onNodeWithTag("volume_manage_sheet").assertIsDisplayed()
 
-            // Dismiss manage sheet via its close button and check export button beside close in Remotes modal
+            // Dismiss manage sheet via its close button and check config actions in the Storages modal.
             composeRule.onNodeWithText("Remove Mounted Volume").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Close").performClick()
             composeRule.waitForIdle()
@@ -1049,9 +1081,13 @@ class ExampleRobolectricTest {
                 composeRule.onAllNodesWithTag("export_rclone_config_button").fetchSemanticsNodes().isNotEmpty()
             }
             val exportBounds = composeRule.onNodeWithTag("export_rclone_config_button").getBoundsInRoot()
+            val importBounds = composeRule.onNodeWithTag("import_rclone_config_button").getBoundsInRoot()
             val closeBounds = composeRule.onNodeWithTag("close_remotes_sheet_button").getBoundsInRoot()
             assertTrue(exportBounds.right <= closeBounds.left + 4.dp)
+            assertTrue(importBounds.left >= exportBounds.right - 4.dp)
+            assertTrue(importBounds.right <= closeBounds.left + 4.dp)
             composeRule.onNodeWithTag("export_rclone_config_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("import_rclone_config_button").assertIsDisplayed()
             composeRule.onNodeWithTag("close_remotes_sheet_button").assertIsDisplayed()
         }
     }

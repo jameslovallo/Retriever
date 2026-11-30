@@ -225,6 +225,7 @@ class MainActivity : ComponentActivity() {
                             onNavigateViewer = viewModel::navigateViewer,
                             onDismissViewer = viewModel::closeViewer,
                             onBuildExportRcloneConfig = viewModel::exportRcloneConfig,
+                            onImportRcloneConfig = viewModel::importRcloneConfig,
                             onShowMessage = viewModel::showStatusMessage,
                             onClearStatus = viewModel::clearStatusMessage
                         )
