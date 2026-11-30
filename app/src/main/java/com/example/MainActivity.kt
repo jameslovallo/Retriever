@@ -9,9 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +25,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.share.ShareToPickerActivity
 import com.example.ui.RoverViewModel
 import com.example.ui.screens.PermissionsGateScreen
 import com.example.ui.screens.RoverHomeScreen
@@ -32,9 +35,18 @@ import com.example.ui.screens.requiredRuntimePermissions
 import com.example.ui.theme.RoverTheme
 
 class MainActivity : ComponentActivity() {
+    private val pendingNavIntentState = mutableStateOf<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingNavIntentState.value = intent
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingNavIntentState.value = intent
         setContent {
             RoverTheme {
                 val context = LocalContext.current
@@ -70,6 +82,12 @@ class MainActivity : ComponentActivity() {
                     viewModel.onGoogleDriveSafTreePicked(uri)
                 }
 
+                val googleDriveConsentLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartIntentSenderForResult()
+                ) { result ->
+                    viewModel.onGoogleDriveConsentResult(result.resultCode, result.data)
+                }
+
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
@@ -84,6 +102,20 @@ class MainActivity : ComponentActivity() {
 
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val allGranted = storageGranted && notificationsGranted
+                val navIntent = pendingNavIntentState.value
+
+                LaunchedEffect(allGranted, navIntent) {
+                    if (allGranted && navIntent != null) {
+                        val storageId = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_STORAGE_ID)
+                        if (!storageId.isNullOrBlank()) {
+                            val relPath = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_RELATIVE_PATH).orEmpty()
+                            val safDocId = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_SAF_DOC_ID)
+                            val safLabel = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_SAF_LABEL)
+                            viewModel.openStorageDirectoryById(storageId, relPath, safDocId, safLabel)
+                        }
+                        pendingNavIntentState.value = null
+                    }
+                }
 
                 Crossfade(targetState = allGranted, label = "permission_gate_transition") { granted ->
                     if (!granted) {
@@ -126,6 +158,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onOpenStorage = viewModel::openStorage,
+                            onOpenBreadcrumbDirectory = viewModel::openBreadcrumbDirectory,
                             onOpenEntry = { entry ->
                                 viewModel.openEntry(entry) { singleFile ->
                                     viewModel.openSingleFile(singleFile) { viewIntent ->
@@ -137,6 +170,7 @@ class MainActivity : ComponentActivity() {
                             onSelectViewMode = viewModel::setViewMode,
                             onSelectSortField = viewModel::setSortField,
                             onToggleSortDirection = viewModel::toggleSortDirection,
+                            onToggleShowHidden = viewModel::setShowHidden,
                             onUpdateShortcuts = viewModel::updateShortcuts,
                             onRemovePinnedFavorite = viewModel::removePinnedFavorite,
                             onToggleLocationFavorite = viewModel::toggleFavoriteForCurrentLocation,
@@ -155,18 +189,26 @@ class MainActivity : ComponentActivity() {
                             onShareEntries = viewModel::shareEntries,
                             onOpenSingleFile = viewModel::openSingleFile,
                             loadFolderChildren = viewModel::loadFolderPickerChildren,
+                            onToggleGlobalSearchActive = viewModel::setGlobalSearchActive,
+                            onGlobalSearchQueryChange = viewModel::onGlobalSearchQueryChanged,
+                            onEnsureDefaultSplitStorage = viewModel::ensureDefaultSplitStorage,
                             onBrowseRemoteVolume = viewModel::openRemoteVolume,
                             onRequestLinkGoogleDriveSaf = { authority ->
                                 safTreeLauncher.launch(com.example.files.SafDriveBridge.initialPickerUri(authority))
                             },
                             onUnlinkGoogleDriveSaf = viewModel::unlinkGoogleDriveSaf,
-                            onSearchChange = viewModel::onSearchQueryChanged,
-                            onCategorySelect = viewModel::onCategorySelected,
                             onProviderClick = viewModel::openProviderAuth,
                             onVolumeClick = viewModel::openVolumeManage,
                             onDismissAuthSheet = viewModel::closeProviderAuth,
                             onAuthFieldChange = viewModel::updateFieldValue,
                             onAuthTokenJsonChange = viewModel::updateOAuthTokenJson,
+                            onStartNativeGoogleDriveAuth = {
+                                viewModel.startNativeGoogleDriveAuth(this@MainActivity) { intentSender ->
+                                    googleDriveConsentLauncher.launch(
+                                        IntentSenderRequest.Builder(intentSender).build()
+                                    )
+                                }
+                            },
                             onStartBrowserOAuth = viewModel::startBrowserOAuth,
                             onCancelBrowserOAuth = viewModel::cancelBrowserOAuth,
                             onProceedToNaming = viewModel::proceedToNamingStep,
@@ -181,6 +223,8 @@ class MainActivity : ComponentActivity() {
                             onSyncVolume = viewModel::syncVolumeNow,
                             onAddSecondAccountFromVolume = viewModel::addSecondAccountForVolume,
                             onDeleteVolume = viewModel::unmountAndDelete,
+                            onBuildExportRcloneConfig = viewModel::exportRcloneConfig,
+                            onShowMessage = viewModel::showStatusMessage,
                             onClearStatus = viewModel::clearStatusMessage
                         )
                     }

@@ -43,12 +43,16 @@ class LocalStorageEngine(
         val result = mutableListOf<StorageVolumeInfo>()
         val internalDir = getInternalRoot()
         val (internalFree, internalTotal) = statFsBytes(internalDir)
+        val internalUsed = if (internalFree != null && internalTotal != null) {
+            (internalTotal - internalFree).coerceAtLeast(0L)
+        } else null
         result.add(
             StorageVolumeInfo(
                 id = INTERNAL_STORAGE_ID,
                 name = "Internal storage",
                 kind = StorageKind.INTERNAL,
                 rootPath = internalDir.absolutePath,
+                usedBytes = internalUsed,
                 freeBytes = internalFree,
                 totalBytes = internalTotal
             )
@@ -67,6 +71,7 @@ class LocalStorageEngine(
                         val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
                         if (seenPaths.add(canon)) {
                             val (free, total) = statFsBytes(dir)
+                            val used = if (free != null && total != null) (total - free).coerceAtLeast(0L) else null
                             val label = vol.getDescription(context)?.takeIf { it.isNotBlank() }
                                 ?: dir.name.ifBlank { "External storage" }
                             result.add(
@@ -75,6 +80,7 @@ class LocalStorageEngine(
                                     name = label,
                                     kind = StorageKind.EXTERNAL,
                                     rootPath = dir.absolutePath,
+                                    usedBytes = used,
                                     freeBytes = free,
                                     totalBytes = total
                                 )
@@ -91,12 +97,14 @@ class LocalStorageEngine(
                         val canon = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
                         if (seenPaths.add(canon)) {
                             val (free, total) = statFsBytes(root)
+                            val used = if (free != null && total != null) (total - free).coerceAtLeast(0L) else null
                             result.add(
                                 StorageVolumeInfo(
                                     id = "ext_${canon.hashCode().toUInt()}",
                                     name = root.name.ifBlank { "SD Card" },
                                     kind = StorageKind.EXTERNAL,
                                     rootPath = root.absolutePath,
+                                    usedBytes = used,
                                     freeBytes = free,
                                     totalBytes = total
                                 )
@@ -110,16 +118,72 @@ class LocalStorageEngine(
         return result
     }
 
-    fun listDirectory(storage: StorageVolumeInfo, relativePath: String): List<BrowserEntry> {
+    fun listDirectory(
+        storage: StorageVolumeInfo,
+        relativePath: String,
+        showHidden: Boolean = false
+    ): List<BrowserEntry> {
         val root = File(storage.rootPath)
         val cleanRel = relativePath.trim('/')
         val targetDir = if (cleanRel.isEmpty()) root else File(root, cleanRel)
         if (!targetDir.exists() || !targetDir.isDirectory) return emptyList()
 
-        return targetDir.listFiles()?.map { file ->
-            val rel = if (cleanRel.isEmpty()) file.name else "$cleanRel/${file.name}"
-            fileToEntry(file = file, relPath = rel, storage = storage)
-        } ?: emptyList()
+        return targetDir.listFiles()
+            ?.asSequence()
+            ?.filter { file -> showHidden || !isHiddenOrSystemEntry(file.name, file.isHidden) }
+            ?.map { file ->
+                val rel = if (cleanRel.isEmpty()) file.name else "$cleanRel/${file.name}"
+                fileToEntry(file = file, relPath = rel, storage = storage)
+            }
+            ?.toList()
+            ?: emptyList()
+    }
+
+    fun searchLocalStorage(
+        storage: StorageVolumeInfo,
+        query: String,
+        limit: Int = 120,
+        showHidden: Boolean = false
+    ): List<BrowserEntry> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
+        val root = File(storage.rootPath)
+        if (!root.exists() || !root.isDirectory) return emptyList()
+
+        val matches = mutableListOf<BrowserEntry>()
+        val visited = HashSet<String>()
+
+        fun walk(dir: File, relPrefix: String, depth: Int) {
+            if (depth > 12 || matches.size >= limit) return
+            val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (!visited.add(canon)) return
+            if (dir != root && (File(dir, ".nomedia").exists() || (!showHidden && isHiddenOrSystemEntry(dir.name, dir.isHidden)))) {
+                return
+            }
+            if (relPrefix.equals("Android/data", ignoreCase = true) ||
+                relPrefix.equals("Android/obb", ignoreCase = true)
+            ) {
+                return
+            }
+
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                if (matches.size >= limit) break
+                if (child.name == ".nomedia" || (!showHidden && isHiddenOrSystemEntry(child.name, child.isHidden))) {
+                    continue
+                }
+                val childRel = if (relPrefix.isEmpty()) child.name else "$relPrefix/${child.name}"
+                if (child.name.contains(cleanQuery, ignoreCase = true)) {
+                    matches.add(fileToEntry(file = child, relPath = childRel, storage = storage))
+                }
+                if (child.isDirectory) {
+                    walk(child, childRel, depth + 1)
+                }
+            }
+        }
+
+        walk(root, "", 0)
+        return matches
     }
 
     /**
@@ -441,6 +505,14 @@ class LocalStorageEngine(
 
         fun sanitizeName(name: String): String =
             name.trim().replace('/', '_').replace('\\', '_').ifBlank { "untitled" }
+
+        fun isHiddenOrSystemEntry(name: String, fileIsHidden: Boolean = false): Boolean {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) return false
+            return fileIsHidden ||
+                trimmed.startsWith(".") ||
+                trimmed.equals(".thumbnails", ignoreCase = true)
+        }
 
         private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
         private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v")

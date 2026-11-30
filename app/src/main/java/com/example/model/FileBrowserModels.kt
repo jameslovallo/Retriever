@@ -55,6 +55,7 @@ data class StorageVolumeInfo(
     val providerId: String? = null,
     val treeUri: String? = null,
     val isLinkedSaf: Boolean = true,
+    val usedBytes: Long? = null,
     val freeBytes: Long? = null,
     val totalBytes: Long? = null
 )
@@ -109,6 +110,11 @@ sealed interface BrowserLocation {
         val safTrail: List<Pair<String, String>> = emptyList()
     ) : BrowserLocation
 }
+
+data class SearchStorageGroup(
+    val storage: StorageVolumeInfo,
+    val entries: List<BrowserEntry>
+)
 
 enum class FileViewMode {
     LIST,

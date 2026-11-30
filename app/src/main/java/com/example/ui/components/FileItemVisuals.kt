@@ -4,7 +4,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.files.FileBrowserRepository
@@ -82,13 +87,16 @@ fun storageIcon(storage: StorageVolumeInfo): ImageVector = when (storage.kind) {
     }
 }
 
+val ThumbnailBorderActiveKey = SemanticsPropertyKey<Boolean>("ThumbnailBorderActive")
+
 @Composable
 fun FileThumbnailBox(
     entry: BrowserEntry,
     thumbnailManager: ThumbnailManager,
-    size: Dp,
+    size: Dp? = 46.dp,
     cornerRadius: Dp = 14.dp,
     isSelected: Boolean = false,
+    isActiveOrHovered: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val thumb by produceState<ImageBitmap?>(
@@ -97,24 +105,38 @@ fun FileThumbnailBox(
         key2 = entry.lastModifiedMs
     ) {
         if (value == null && entry.supportsThumbnail) {
-            value = thumbnailManager.loadThumbnail(entry)
+            value = thumbnailManager.loadThumbnail(entry, targetPx = if (size == null) 280 else 220)
         }
     }
 
     val shape = RoundedCornerShape(cornerRadius)
     val loaded = thumb
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        isActiveOrHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+        else -> null
+    }
+    val sizedModifier = if (size != null) {
+        modifier.size(size)
+    } else {
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+    }
 
-    Box(modifier = modifier.size(size)) {
+    BoxWithConstraints(modifier = sizedModifier) {
+        val effectiveSize = size ?: maxWidth.coerceAtLeast(48.dp)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
                 .background(Color.Transparent)
+                .semantics { set(ThumbnailBorderActiveKey, borderColor != null) }
                 .then(
-                    if (isSelected) {
+                    if (borderColor != null) {
                         Modifier.border(
                             width = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = borderColor,
                             shape = shape
                         )
                     } else {
@@ -134,7 +156,7 @@ fun FileThumbnailBox(
                     Surface(
                         color = Color.Black.copy(alpha = 0.56f),
                         shape = CircleShape,
-                        modifier = Modifier.size((size * 0.36f).coerceIn(18.dp, 32.dp))
+                        modifier = Modifier.size((effectiveSize * 0.36f).coerceIn(18.dp, 36.dp))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -148,17 +170,18 @@ fun FileThumbnailBox(
                 }
             } else {
                 val (icon, tint) = fallbackFileIconAndTint(entry)
+                val iconRatio = if (size == null) 0.78f else 0.68f
                 Icon(
                     imageVector = icon,
                     contentDescription = entry.name,
                     tint = tint,
-                    modifier = Modifier.size((size * 0.68f).coerceIn(26.dp, 54.dp))
+                    modifier = Modifier.size((effectiveSize * iconRatio).coerceIn(26.dp, 82.dp))
                 )
             }
         }
 
         if (isSelected) {
-            val badgeSize = (size * 0.32f).coerceIn(18.dp, 22.dp)
+            val badgeSize = (effectiveSize * 0.30f).coerceIn(18.dp, 24.dp)
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = CircleShape,
@@ -203,6 +226,21 @@ fun formatCompactMeta(entry: BrowserEntry): String {
         entry.childCount?.let { "$it" } ?: "Folder"
     } else {
         FileBrowserRepository.formatCompactBytes(entry.sizeBytes)
+    }
+}
+
+fun formatStorageUsageLine(storage: StorageVolumeInfo): String {
+    if (!storage.isLinkedSaf) return "Tap to link folder"
+    val used = storage.usedBytes
+    val free = storage.freeBytes
+    return when {
+        used != null && free != null ->
+            "${FileBrowserRepository.formatCompactBytes(used)} used • ${FileBrowserRepository.formatCompactBytes(free)} free"
+        used != null ->
+            "${FileBrowserRepository.formatCompactBytes(used)} used • — free"
+        free != null ->
+            "— used • ${FileBrowserRepository.formatCompactBytes(free)} free"
+        else -> "Space info unavailable"
     }
 }
 

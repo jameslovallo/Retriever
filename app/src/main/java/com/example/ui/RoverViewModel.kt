@@ -1,7 +1,9 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
@@ -9,6 +11,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.RoverApplication
 import com.example.data.RemoteRepository
 import com.example.data.RoverPreferences
+import com.example.drive.DriveAuthOutcome
+import com.example.drive.GoogleDriveApiClient
+import com.example.drive.GoogleDriveAuthHelper
 import com.example.files.FileBrowserRepository
 import com.example.files.SafDriveBridge
 import com.example.files.ThumbnailManager
@@ -24,6 +29,7 @@ import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
 import com.example.model.RcloneProviderCatalog
 import com.example.model.RenameToken
+import com.example.model.SearchStorageGroup
 import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
@@ -31,10 +37,12 @@ import com.example.model.StorageVolumeInfo
 import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -44,8 +52,10 @@ data class AuthFlowState(
     val provider: RcloneProvider? = null,
     val step: Int = 1,
     val fieldValues: Map<String, String> = emptyMap(),
+    val authMode: String = "",
     val oauthTokenJson: String = "",
     val isAuthorizingBrowser: Boolean = false,
+    val isAuthorizingNativeDrive: Boolean = false,
     val authError: String? = null,
     val volumeName: String = "",
     val accountLabel: String = "",
@@ -62,13 +72,20 @@ data class FileBrowserState(
     val googleDriveSaf: GoogleDriveSafStatus = GoogleDriveSafStatus(),
     val entries: List<BrowserEntry> = emptyList(),
     val isLoading: Boolean = false,
-    val viewMode: FileViewMode = FileViewMode.LIST,
+    val viewMode: FileViewMode = FileViewMode.ICON,
     val sortConfig: SortConfig = SortConfig(),
+    val showHidden: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    val isSearchActive: Boolean = false,
+    val searchQuery: String = "",
+    val searchGroups: List<SearchStorageGroup> = emptyList(),
+    val isSearching: Boolean = false
 ) {
     val selectedEntries: List<BrowserEntry>
-        get() = entries.filter { it.id in selectedIds }
+        get() = (entries + searchGroups.flatMap { it.entries })
+            .distinctBy { it.id }
+            .filter { it.id in selectedIds }
 
     val title: String
         get() = when (val loc = location) {
@@ -117,8 +134,6 @@ data class FileBrowserState(
 }
 
 data class RoverUiState(
-    val searchQuery: String = "",
-    val selectedCategory: ProviderCategory? = null,
     val providers: List<RcloneProvider> = RcloneProviderCatalog.allProviders,
     val mountedRemotes: List<MountedRemote> = emptyList(),
     val googleDriveSaf: GoogleDriveSafStatus = GoogleDriveSafStatus(),
@@ -137,8 +152,6 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     val thumbnailManager: ThumbnailManager = app.thumbnailManager
     private val preferences = RoverPreferences(application)
 
-    private val _searchQuery = MutableStateFlow("")
-    private val _selectedCategory = MutableStateFlow<ProviderCategory?>(null)
     private val _allProviders = MutableStateFlow(RcloneProviderCatalog.allProviders)
     private val _runtimeInfo = MutableStateFlow(repository.getRuntimeInfo())
     private val _authFlow = MutableStateFlow(AuthFlowState())
@@ -149,11 +162,17 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _location = MutableStateFlow<BrowserLocation>(BrowserLocation.Home)
     private val _entries = MutableStateFlow<List<BrowserEntry>>(emptyList())
     private val _isLoadingEntries = MutableStateFlow(false)
+    private val _showHidden = MutableStateFlow(false)
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _isFileBusy = MutableStateFlow(false)
+    private val _isGlobalSearchActive = MutableStateFlow(false)
+    private val _globalSearchQuery = MutableStateFlow("")
+    private val _searchGroups = MutableStateFlow<List<SearchStorageGroup>>(emptyList())
+    private val _isGlobalSearching = MutableStateFlow(false)
 
     private var oauthJob: Job? = null
     private var loadJob: Job? = null
+    private var searchJob: Job? = null
 
     private val favoritesAndSafFlow = combine(
         preferences.homeShortcuts,
@@ -175,16 +194,36 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         Triple(loc, shortcuts, pinned) to Triple(storages, safStatus, entries to loading)
     }
 
-    private val browserUiFlow = combine(
-        browserCoreFlow,
+    private val globalSearchUiFlow = combine(
+        _isGlobalSearchActive,
+        _globalSearchQuery,
+        _searchGroups,
+        _isGlobalSearching
+    ) { active, query, groups, searching ->
+        Triple(active, query, groups to searching)
+    }
+
+    private val browserOptionsFlow = combine(
         preferences.viewMode,
         preferences.sortConfig,
-        _selectedIds,
-        _isFileBusy
-    ) { core, viewMode, sortCfg, selected, busy ->
+        preferences.showHidden
+    ) { viewMode, sortCfg, showHidden ->
+        Triple(viewMode, sortCfg, showHidden)
+    }
+
+    private val browserUiFlow = combine(
+        browserCoreFlow,
+        browserOptionsFlow,
+        combine(_selectedIds, _isFileBusy) { sel, busy -> sel to busy },
+        globalSearchUiFlow
+    ) { core, opts, selBusy, searchTuple ->
         val (loc, shortcuts, pinned) = core.first
         val (storages, safStatus, entriesLoading) = core.second
         val (entries, loading) = entriesLoading
+        val (viewMode, sortCfg, showHidden) = opts
+        val (selected, busy) = selBusy
+        val (searchActive, searchQuery, groupsSearching) = searchTuple
+        val (groups, searching) = groupsSearching
         FileBrowserState(
             location = loc,
             shortcuts = shortcuts,
@@ -195,28 +234,23 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = loading,
             viewMode = viewMode,
             sortConfig = sortCfg,
+            showHidden = showHidden,
             selectedIds = selected,
-            isBusy = busy
+            isBusy = busy,
+            isSearchActive = searchActive,
+            searchQuery = searchQuery,
+            searchGroups = groups,
+            isSearching = searching
         )
     }
 
     private val remotesUiFlow = combine(
-        _searchQuery,
-        _selectedCategory,
         _allProviders,
         repository.observeMountedRemotes(),
         _runtimeInfo
-    ) { query, category, all, remotes, runtime ->
-        val filtered = all.filter { provider ->
-            val matchesCat = category == null || provider.category == category
-            val matchesQuery = query.isBlank() ||
-                provider.displayName.contains(query, ignoreCase = true) ||
-                provider.id.contains(query, ignoreCase = true) ||
-                provider.subtitle.contains(query, ignoreCase = true)
-            matchesCat && matchesQuery
-        }
+    ) { all, remotes, runtime ->
         val sortedRemotes = remotes.sortedBy { it.volumeName.lowercase(Locale.US) }
-        Triple(query, category, filtered) to (sortedRemotes to runtime)
+        Triple(all, sortedRemotes, runtime)
     }
 
     val uiState: StateFlow<RoverUiState> = combine(
@@ -226,12 +260,9 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage,
         browserUiFlow
     ) { remCore, auth, managingId, msg, browser ->
-        val (query, category, filteredProviders) = remCore.first
-        val (remotes, runtime) = remCore.second
+        val (providersList, remotes, runtime) = remCore
         RoverUiState(
-            searchQuery = query,
-            selectedCategory = category,
-            providers = filteredProviders,
+            providers = providersList,
             mountedRemotes = remotes,
             googleDriveSaf = browser.googleDriveSaf,
             runtimeInfo = runtime,
@@ -255,6 +286,15 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshDynamicProviders()
+        viewModelScope.launch {
+            preferences.showHidden.collect { show ->
+                val changed = _showHidden.value != show
+                _showHidden.value = show
+                if (changed) {
+                    refreshCurrentLocation()
+                }
+            }
+        }
     }
 
     private fun refreshDynamicProviders() {
@@ -297,12 +337,14 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     // --- File Browser Navigation & Listing ---
 
     fun openHome() {
+        clearGlobalSearchInternal()
         _selectedIds.value = emptySet()
         _location.value = BrowserLocation.Home
         _entries.value = emptyList()
     }
 
     fun openCategory(shortcut: ShortcutType) {
+        clearGlobalSearchInternal()
         _selectedIds.value = emptySet()
         val loc = BrowserLocation.Category(shortcut)
         _location.value = loc
@@ -314,10 +356,108 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         relativePath: String = "",
         safTrail: List<Pair<String, String>> = emptyList()
     ) {
+        clearGlobalSearchInternal()
         _selectedIds.value = emptySet()
         val loc = BrowserLocation.Directory(storage, relativePath.trim('/'), safTrail)
         _location.value = loc
         reloadEntries(loc)
+    }
+
+    fun openBreadcrumbDirectory(
+        storage: StorageVolumeInfo,
+        relativePath: String = "",
+        safTrail: List<Pair<String, String>> = emptyList()
+    ) {
+        openStorage(storage, relativePath, safTrail)
+    }
+
+    fun ensureDefaultSplitStorage() {
+        if (_location.value is BrowserLocation.Home && !_isGlobalSearchActive.value) {
+            val storages = uiState.value.browser.storages.ifEmpty {
+                fileBrowserRepository.listStorages(uiState.value.mountedRemotes, _googleDriveSaf.value)
+            }
+            val internal = storages.firstOrNull { it.kind == StorageKind.INTERNAL } ?: storages.firstOrNull()
+            if (internal != null) {
+                openStorage(internal)
+            }
+        }
+    }
+
+    fun openStorageDirectoryById(
+        storageId: String,
+        relativePath: String = "",
+        safDocId: String? = null,
+        safLabel: String? = null
+    ) {
+        viewModelScope.launch {
+            val remotes = uiState.value.mountedRemotes.ifEmpty {
+                repository.observeMountedRemotes().first()
+            }
+            val saf = SafDriveBridge.detectGoogleDriveSaf(getApplication())
+            _googleDriveSaf.value = saf
+            val storages = fileBrowserRepository.listStorages(remotes, saf)
+            val target = storages.firstOrNull { it.id == storageId } ?: return@launch
+            if (target.kind == StorageKind.SAF_TREE) {
+                val trail = if (!safDocId.isNullOrBlank()) {
+                    listOf(safDocId to (safLabel?.takeIf { it.isNotBlank() } ?: "Folder"))
+                } else {
+                    emptyList()
+                }
+                openStorage(target, safDocId.orEmpty(), trail)
+            } else {
+                openStorage(target, relativePath)
+            }
+        }
+    }
+
+    fun setGlobalSearchActive(active: Boolean) {
+        if (active == _isGlobalSearchActive.value) return
+        _selectedIds.value = emptySet()
+        _isGlobalSearchActive.value = active
+        if (!active) {
+            clearGlobalSearchInternal()
+        }
+    }
+
+    fun onGlobalSearchQueryChanged(query: String) {
+        _globalSearchQuery.value = query
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _searchGroups.value = emptyList()
+            _isGlobalSearching.value = false
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(180L)
+            executeGlobalSearch(query)
+        }
+    }
+
+    private suspend fun executeGlobalSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _searchGroups.value = emptyList()
+            _isGlobalSearching.value = false
+            return
+        }
+        _isGlobalSearching.value = true
+        val storages = uiState.value.browser.storages.ifEmpty {
+            fileBrowserRepository.listStorages(uiState.value.mountedRemotes, _googleDriveSaf.value)
+        }
+        val sort = uiState.value.browser.sortConfig
+        val results = fileBrowserRepository.globalSearch(clean, storages, sort, _showHidden.value)
+        if (_isGlobalSearchActive.value && _globalSearchQuery.value.trim() == clean) {
+            _searchGroups.value = results
+        }
+        _isGlobalSearching.value = false
+    }
+
+    private fun clearGlobalSearchInternal() {
+        searchJob?.cancel()
+        _isGlobalSearchActive.value = false
+        _globalSearchQuery.value = ""
+        _searchGroups.value = emptyList()
+        _isGlobalSearching.value = false
     }
 
     fun openRemoteVolume(volume: MountedRemote) {
@@ -385,7 +525,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         if (entry.isDirectory) {
             val storage = uiState.value.browser.storages.firstOrNull { it.id == entry.storageId } ?: return
             if (storage.kind == StorageKind.SAF_TREE) {
-                val currentTrail = (_location.value as? BrowserLocation.Directory)?.safTrail.orEmpty()
+                val currentLoc = _location.value as? BrowserLocation.Directory
+                val currentTrail = if (!_isGlobalSearchActive.value && currentLoc?.storage?.id == storage.id) {
+                    currentLoc.safTrail
+                } else {
+                    emptyList()
+                }
                 openStorage(storage, entry.path, currentTrail + (entry.path to entry.name))
             } else {
                 val rel = if (storage.kind == StorageKind.REMOTE) {
@@ -404,6 +549,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     fun navigateUp(): Boolean {
         if (_selectedIds.value.isNotEmpty()) {
             _selectedIds.value = emptySet()
+            return true
+        }
+        if (_isGlobalSearchActive.value) {
+            setGlobalSearchActive(false)
             return true
         }
         return when (val loc = _location.value) {
@@ -440,6 +589,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         if (loc !is BrowserLocation.Home) {
             reloadEntries(loc)
         }
+        if (_isGlobalSearchActive.value && _globalSearchQuery.value.isNotBlank()) {
+            searchJob?.cancel()
+            searchJob = viewModelScope.launch {
+                executeGlobalSearch(_globalSearchQuery.value)
+            }
+        }
     }
 
     private fun reloadEntries(location: BrowserLocation, sortOverride: SortConfig? = null) {
@@ -447,10 +602,16 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         loadJob = viewModelScope.launch {
             _isLoadingEntries.value = true
             val sort = sortOverride ?: uiState.value.browser.sortConfig
-            val items = fileBrowserRepository.loadEntries(location, sort)
+            val items = fileBrowserRepository.loadEntries(location, sort, _showHidden.value)
             _entries.value = items
             _isLoadingEntries.value = false
         }
+    }
+
+    fun setShowHidden(show: Boolean) {
+        _showHidden.value = show
+        viewModelScope.launch { preferences.setShowHidden(show) }
+        refreshCurrentLocation()
     }
 
     fun setViewMode(mode: FileViewMode) {
@@ -475,6 +636,13 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         if (loc !is BrowserLocation.Home) {
             val foldersFirst = loc is BrowserLocation.Directory
             _entries.value = fileBrowserRepository.sortEntries(_entries.value, next, foldersFirst)
+        }
+        if (_isGlobalSearchActive.value && _searchGroups.value.isNotEmpty()) {
+            _searchGroups.update { groups ->
+                groups.map { grp ->
+                    grp.copy(entries = fileBrowserRepository.sortEntries(grp.entries, next, foldersFirst = true))
+                }
+            }
         }
     }
 
@@ -563,7 +731,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectAll() {
-        _selectedIds.value = _entries.value.map { it.id }.toSet()
+        val pool = if (_isGlobalSearchActive.value) {
+            _searchGroups.value.flatMap { it.entries }
+        } else {
+            _entries.value
+        }
+        _selectedIds.value = pool.map { it.id }.toSet()
     }
 
     // --- File Operations ---
@@ -589,6 +762,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             res.fold(
                 onSuccess = {
                     _selectedIds.value = emptySet()
+                    adjustLocationAfterDirectoryRename(entry, newName)
                     refreshCurrentLocation()
                 },
                 onFailure = { _statusMessage.value = it.message ?: "Rename failed" }
@@ -621,6 +795,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { count ->
                     _selectedIds.value = emptySet()
                     _statusMessage.value = "Deleted $count item(s)"
+                    adjustLocationAfterDirectoriesRemoved(entries)
                     refreshCurrentLocation()
                 },
                 onFailure = { _statusMessage.value = it.message ?: "Delete failed" }
@@ -671,11 +846,74 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { count ->
                     _selectedIds.value = emptySet()
                     _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
+                    if (isMove) adjustLocationAfterDirectoriesRemoved(entries)
                     refreshCurrentLocation()
                 },
                 onFailure = { _statusMessage.value = it.message ?: "Transfer failed" }
             )
         }
+    }
+
+    private fun entryRelativePath(entry: BrowserEntry, storage: StorageVolumeInfo): String {
+        return when (storage.kind) {
+            StorageKind.REMOTE -> entry.path.trim('/')
+            StorageKind.SAF_TREE -> entry.path
+            StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                val rootPrefix = storage.rootPath.trimEnd('/')
+                entry.path.removePrefix(rootPrefix).trim('/')
+            }
+        }
+    }
+
+    private fun adjustLocationAfterDirectoryRename(entry: BrowserEntry, rawNewName: String) {
+        if (!entry.isDirectory) return
+        val loc = _location.value as? BrowserLocation.Directory ?: return
+        if (loc.storage.id != entry.storageId) return
+        val cleanName = com.example.files.LocalStorageEngine.sanitizeName(rawNewName)
+        if (loc.storage.kind == StorageKind.SAF_TREE) {
+            val idx = loc.safTrail.indexOfFirst { it.first == entry.path }
+            if (idx >= 0) {
+                val updatedTrail = loc.safTrail.mapIndexed { i, pair ->
+                    if (i == idx) pair.first to cleanName else pair
+                }
+                _location.value = loc.copy(safTrail = updatedTrail)
+            }
+            return
+        }
+        val oldRel = entryRelativePath(entry, loc.storage)
+        val currentRel = loc.relativePath.trim('/')
+        if (oldRel.isEmpty()) return
+        if (currentRel == oldRel || currentRel.startsWith("$oldRel/")) {
+            val parentRel = oldRel.substringBeforeLast('/', "")
+            val renamedRel = if (parentRel.isEmpty()) cleanName else "$parentRel/$cleanName"
+            val suffix = currentRel.removePrefix(oldRel)
+            _location.value = loc.copy(relativePath = "$renamedRel$suffix".trim('/'))
+        }
+    }
+
+    private fun adjustLocationAfterDirectoriesRemoved(entries: List<BrowserEntry>) {
+        val loc = _location.value as? BrowserLocation.Directory ?: return
+        val matchingDirs = entries.filter { it.isDirectory && it.storageId == loc.storage.id }
+        if (matchingDirs.isEmpty()) return
+
+        if (loc.storage.kind == StorageKind.SAF_TREE) {
+            val firstIdx = matchingDirs.mapNotNull { dir ->
+                loc.safTrail.indexOfFirst { it.first == dir.path }.takeIf { it >= 0 }
+            }.minOrNull() ?: return
+            val parentTrail = loc.safTrail.take(firstIdx)
+            val parentDoc = parentTrail.lastOrNull()?.first.orEmpty()
+            _location.value = loc.copy(relativePath = parentDoc, safTrail = parentTrail)
+            return
+        }
+
+        val currentRel = loc.relativePath.trim('/')
+        val hitOldRel = matchingDirs
+            .map { entryRelativePath(it, loc.storage) }
+            .filter { oldRel -> oldRel.isNotEmpty() && (currentRel == oldRel || currentRel.startsWith("$oldRel/")) }
+            .minByOrNull { it.length }
+            ?: return
+        val parentRel = hitOldRel.substringBeforeLast('/', "")
+        _location.value = loc.copy(relativePath = parentRel)
     }
 
     fun shareEntries(entries: List<BrowserEntry>, onShareReady: (Intent) -> Unit) {
@@ -736,23 +974,24 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun loadFolderPickerChildren(loc: BrowserLocation.Directory): List<BrowserEntry> {
-        return fileBrowserRepository.loadEntries(loc, SortConfig(FileSortField.NAME, true))
-            .filter { it.isDirectory }
+        return fileBrowserRepository.loadEntries(
+            location = loc,
+            sortConfig = SortConfig(FileSortField.NAME, true),
+            showHidden = _showHidden.value
+        ).filter { it.isDirectory }
     }
 
     // --- Remotes Management ---
 
-    fun onSearchQueryChanged(query: String) {
-        _searchQuery.value = query
-    }
-
-    fun onCategorySelected(category: ProviderCategory?) {
-        _selectedCategory.value = category
-    }
-
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
+
+    fun showStatusMessage(message: String) {
+        _statusMessage.value = message
+    }
+
+    suspend fun exportRcloneConfig(): String = repository.exportRcloneConfigText()
 
     fun openProviderAuth(provider: RcloneProvider) {
         val defaults = provider.fields.filter { it.defaultValue.isNotBlank() }.associate { it.key to it.defaultValue }
@@ -786,7 +1025,103 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateOAuthTokenJson(token: String) {
-        _authFlow.update { it.copy(oauthTokenJson = token, authError = null) }
+        _authFlow.update {
+            it.copy(
+                oauthTokenJson = token,
+                authMode = if (token.isNotBlank()) "" else it.authMode,
+                authError = null
+            )
+        }
+    }
+
+    fun startNativeGoogleDriveAuth(
+        activity: Activity?,
+        onLaunchIntentSender: (IntentSender) -> Unit
+    ) {
+        if (activity == null) {
+            _authFlow.update { it.copy(authError = "Unable to access Activity for Google Sign-In.") }
+            return
+        }
+        _authFlow.update {
+            it.copy(isAuthorizingNativeDrive = true, authError = null)
+        }
+        viewModelScope.launch {
+            val outcome = GoogleDriveAuthHelper.requestAuthorization(activity)
+            outcome.fold(
+                onSuccess = { res ->
+                    when (res) {
+                        is DriveAuthOutcome.Authorized -> handleNativeDriveToken(res.accessToken)
+                        is DriveAuthOutcome.NeedsResolution -> onLaunchIntentSender(res.intentSender)
+                    }
+                },
+                onFailure = { err ->
+                    _authFlow.update {
+                        it.copy(
+                            isAuthorizingNativeDrive = false,
+                            authError = err.message ?: "Google Drive authorization failed"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun onGoogleDriveConsentResult(resultCode: Int, data: Intent?) {
+        if (resultCode == Activity.RESULT_CANCELED && data == null) {
+            _authFlow.update {
+                it.copy(
+                    isAuthorizingNativeDrive = false,
+                    authError = "Google Drive sign-in was cancelled."
+                )
+            }
+            return
+        }
+        val parsed = GoogleDriveAuthHelper.parseConsentResult(getApplication(), data)
+        parsed.fold(
+            onSuccess = { token -> handleNativeDriveToken(token) },
+            onFailure = { err ->
+                _authFlow.update {
+                    it.copy(
+                        isAuthorizingNativeDrive = false,
+                        authError = err.message ?: "Google Drive authorization failed"
+                    )
+                }
+            }
+        )
+    }
+
+    private fun handleNativeDriveToken(accessToken: String) {
+        viewModelScope.launch {
+            val userInfo = GoogleDriveAuthHelper.fetchUserInfo(accessToken)
+            val email = userInfo?.email.orEmpty()
+            val label = email.ifBlank { userInfo?.displayName.orEmpty().ifBlank { "Google Account" } }
+            val existingRemotes = uiState.value.mountedRemotes
+            val suggested = if (email.isNotBlank() && existingRemotes.any {
+                    it.volumeName.equals("Google Drive", ignoreCase = true)
+                }
+            ) {
+                suggestUniqueName("Google Drive (${email.substringBefore('@')})", existingRemotes)
+            } else {
+                suggestUniqueName("Google Drive", existingRemotes)
+            }
+            _authFlow.update { state ->
+                val updatedFields = state.fieldValues + mapOf(
+                    "auth_mode" to GoogleDriveApiClient.AUTH_MODE_GOOGLE_IDENTITY,
+                    "access_token" to accessToken,
+                    "account_email" to email
+                )
+                state.copy(
+                    authMode = GoogleDriveApiClient.AUTH_MODE_GOOGLE_IDENTITY,
+                    fieldValues = updatedFields,
+                    accountLabel = label,
+                    volumeName = suggested,
+                    isNameUnique = isNameUniqueLocally(suggested),
+                    isAuthorizingNativeDrive = false,
+                    step = 2,
+                    authError = null
+                )
+            }
+        }
     }
 
     fun startBrowserOAuth(onLaunchUrl: (String) -> Unit) {
@@ -803,8 +1138,15 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             )
             result.fold(
                 onSuccess = { tokenJson ->
+                    app.oauthCompletedEvents.tryEmit(Unit)
                     _authFlow.update {
-                        it.copy(oauthTokenJson = tokenJson, isAuthorizingBrowser = false, step = 2, authError = null)
+                        it.copy(
+                            authMode = "",
+                            oauthTokenJson = tokenJson,
+                            isAuthorizingBrowser = false,
+                            step = 2,
+                            authError = null
+                        )
                     }
                 },
                 onFailure = { err ->
@@ -824,10 +1166,15 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             _authFlow.update { it.copy(authError = "Please enter ${missing.label}") }
             return
         }
-        if (provider.authType == ProviderAuthType.OAUTH2 && state.oauthTokenJson.isBlank()) {
-            _authFlow.update {
-                it.copy(authError = "Authenticate via browser or paste an rclone OAuth token JSON.")
+        val hasNativeDriveToken = state.authMode == GoogleDriveApiClient.AUTH_MODE_GOOGLE_IDENTITY &&
+            !state.fieldValues["access_token"].isNullOrBlank()
+        if (provider.authType == ProviderAuthType.OAUTH2 && !hasNativeDriveToken && state.oauthTokenJson.isBlank()) {
+            val msg = if (provider.id == "drive") {
+                "Sign in with Google or paste an rclone OAuth token JSON."
+            } else {
+                "Authenticate via browser or paste an rclone OAuth token JSON."
             }
+            _authFlow.update { it.copy(authError = msg) }
             return
         }
         val suggested = suggestUniqueName(provider.displayName, uiState.value.mountedRemotes)

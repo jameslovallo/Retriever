@@ -7,8 +7,11 @@ import android.os.Build
 import com.example.data.RemoteRepository
 import com.example.files.FileBrowserRepository
 import com.example.files.ThumbnailManager
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 class RoverApplication : Application() {
+
+    val oauthCompletedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
     val repository: RemoteRepository by lazy {
         RemoteRepository(applicationContext)

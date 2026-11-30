@@ -1,7 +1,6 @@
 package com.example.ui.components
 
-import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.model.ProviderAuthType
 import com.example.model.RcloneProvider
+import com.example.rclone.OAuthBrowserActivity
 import com.example.ui.AuthFlowState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +69,7 @@ fun MountProviderSheet(
     onDismiss: () -> Unit,
     onFieldChange: (String, String) -> Unit,
     onTokenJsonChange: (String) -> Unit,
+    onStartNativeGoogleDriveAuth: () -> Unit,
     onStartBrowserOAuth: ((String) -> Unit) -> Unit,
     onCancelBrowserOAuth: () -> Unit,
     onProceedToNaming: () -> Unit,
@@ -248,85 +250,175 @@ fun MountProviderSheet(
                         )
                     }
 
-                    Button(
-                        onClick = {
-                            onStartBrowserOAuth { url ->
-                                runCatching {
-                                    CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
-                                }.onFailure {
-                                    runCatching {
-                                        val fallback = android.content.Intent(
-                                            android.content.Intent.ACTION_VIEW,
-                                            Uri.parse(url)
-                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(fallback)
+                    val launchBrowser: (String) -> Unit = { url ->
+                        runCatching {
+                            val intent = Intent(context, OAuthBrowserActivity::class.java).apply {
+                                putExtra(OAuthBrowserActivity.EXTRA_URL, url)
+                                putExtra(OAuthBrowserActivity.EXTRA_TITLE, provider.displayName)
+                            }
+                            context.startActivity(intent)
+                        }
+                    }
+
+                    if (provider.id == "drive") {
+                        Button(
+                            onClick = onStartNativeGoogleDriveAuth,
+                            enabled = !state.isAuthorizingNativeDrive && !state.isAuthorizingBrowser,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("native_google_drive_signin_button"),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            if (state.isAuthorizingNativeDrive) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.size(10.dp))
+                                Text("Signing in…")
+                            } else {
+                                Icon(Icons.Rounded.AccountCircle, contentDescription = null)
+                                Spacer(Modifier.size(8.dp))
+                                Text("Sign in with Google")
+                            }
+                        }
+
+                        TextButton(
+                            onClick = { showTokenManual = !showTokenManual },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text("Custom rclone OAuth or folder options")
+                            Spacer(Modifier.size(4.dp))
+                            Icon(
+                                imageVector = if (showTokenManual) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = showTokenManual || state.oauthTokenJson.isNotBlank() || state.isAuthorizingBrowser
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedButton(
+                                    onClick = { onStartBrowserOAuth(launchBrowser) },
+                                    enabled = !state.isAuthorizingBrowser && !state.isAuthorizingNativeDrive,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("oauth_browser_button"),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    if (state.isAuthorizingBrowser) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.size(8.dp))
+                                        Text("Waiting for browser OAuth…")
+                                    } else {
+                                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
+                                        Spacer(Modifier.size(8.dp))
+                                        Text("Browser OAuth (rclone)")
                                     }
                                 }
-                            }
-                        },
-                        enabled = !state.isAuthorizingBrowser,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("oauth_browser_button"),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        if (state.isAuthorizingBrowser) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.size(10.dp))
-                            Text("Waiting for browser OAuth…")
-                        } else {
-                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
-                            Spacer(Modifier.size(8.dp))
-                            Text("Sign in with ${provider.displayName}")
-                        }
-                    }
-
-                    if (state.isAuthorizingBrowser) {
-                        TextButton(
-                            onClick = onCancelBrowserOAuth,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text("Cancel Browser Sign-In")
-                        }
-                    }
-
-                    TextButton(
-                        onClick = { showTokenManual = !showTokenManual },
-                        modifier = Modifier.align(Alignment.Start)
-                    ) {
-                        Text("Paste rclone token JSON or custom OAuth keys")
-                        Spacer(Modifier.size(4.dp))
-                        Icon(
-                            imageVector = if (showTokenManual) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showTokenManual || state.oauthTokenJson.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedTextField(
-                                value = state.oauthTokenJson,
-                                onValueChange = onTokenJsonChange,
-                                label = { Text("rclone OAuth Token JSON") },
-                                placeholder = { Text("{\"access_token\":\"...\",\"token_type\":\"Bearer\"}") },
-                                minLines = 2,
-                                maxLines = 4,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("oauth_token_input"),
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            provider.fields.forEach { field ->
-                                ProviderFieldInput(
-                                    field = field,
-                                    value = state.fieldValues[field.key].orEmpty(),
-                                    onValueChange = { onFieldChange(field.key, it) }
+                                if (state.isAuthorizingBrowser) {
+                                    TextButton(
+                                        onClick = onCancelBrowserOAuth,
+                                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                                    ) {
+                                        Text("Cancel Browser Sign-In")
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = state.oauthTokenJson,
+                                    onValueChange = onTokenJsonChange,
+                                    label = { Text("rclone OAuth Token JSON") },
+                                    placeholder = { Text("{\"access_token\":\"...\",\"token_type\":\"Bearer\"}") },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("oauth_token_input"),
+                                    shape = RoundedCornerShape(16.dp)
                                 )
+                                provider.fields.forEach { field ->
+                                    ProviderFieldInput(
+                                        field = field,
+                                        value = state.fieldValues[field.key].orEmpty(),
+                                        onValueChange = { onFieldChange(field.key, it) }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { onStartBrowserOAuth(launchBrowser) },
+                            enabled = !state.isAuthorizingBrowser,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("oauth_browser_button"),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            if (state.isAuthorizingBrowser) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.size(10.dp))
+                                Text("Waiting for browser OAuth…")
+                            } else {
+                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
+                                Spacer(Modifier.size(8.dp))
+                                Text("Sign in with ${provider.displayName}")
+                            }
+                        }
+
+                        if (state.isAuthorizingBrowser) {
+                            TextButton(
+                                onClick = onCancelBrowserOAuth,
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text("Cancel Browser Sign-In")
+                            }
+                        }
+
+                        TextButton(
+                            onClick = { showTokenManual = !showTokenManual },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text("Paste rclone token JSON or custom OAuth keys")
+                            Spacer(Modifier.size(4.dp))
+                            Icon(
+                                imageVector = if (showTokenManual) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showTokenManual || state.oauthTokenJson.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedTextField(
+                                    value = state.oauthTokenJson,
+                                    onValueChange = onTokenJsonChange,
+                                    label = { Text("rclone OAuth Token JSON") },
+                                    placeholder = { Text("{\"access_token\":\"...\",\"token_type\":\"Bearer\"}") },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("oauth_token_input"),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                provider.fields.forEach { field ->
+                                    ProviderFieldInput(
+                                        field = field,
+                                        value = state.fieldValues[field.key].orEmpty(),
+                                        onValueChange = { onFieldChange(field.key, it) }
+                                    )
+                                }
                             }
                         }
                     }

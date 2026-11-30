@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.provider.DocumentsContract
+import com.example.drive.GoogleDriveApiClient
 import com.example.model.MountedRemote
 import com.example.model.RcloneProvider
 import com.example.model.RemoteFileItem
@@ -24,6 +25,13 @@ class RemoteRepository(
 ) {
     private val remoteDao = db.mountedRemoteDao()
     private val docDao = db.cachedDocumentDao()
+
+    val driveApiClient: GoogleDriveApiClient = GoogleDriveApiClient(
+        context = context,
+        onTokenUpdated = { remoteId, newToken ->
+            persistRefreshedAccessToken(remoteId, newToken)
+        }
+    )
 
     val safAuthority: String
         get() = "${context.packageName}.documents"
@@ -84,7 +92,11 @@ class RemoteRepository(
 
         // Ensure local mount folder exists and test connection
         rcloneEngine.getLocalMountDir(id)
-        val verify = rcloneEngine.verifyConnection(entity, configFields)
+        val verify = if (isDirectDrive(entity, configFields)) {
+            driveApiClient.verifyAndAbout(id, configFields)
+        } else {
+            rcloneEngine.verifyConnection(entity, configFields)
+        }
         if (verify.isSuccess) {
             val (used, total) = verify.getOrDefault(null to null)
             remoteDao.updateSyncStats(id, System.currentTimeMillis(), VolumeSyncStatus.MOUNTED.name, used, total)
@@ -125,11 +137,20 @@ class RemoteRepository(
             ?: return@withContext Result.failure(IllegalStateException("Volume not found"))
         remoteDao.updateMountState(remoteId, entity.isMounted, VolumeSyncStatus.SYNCING.name)
         val config = decryptConfig(entity)
-        val items = rcloneEngine.listDirectorySync(entity, config, "")
+        val directDrive = isDirectDrive(entity, config)
+        val items = if (directDrive) {
+            driveApiClient.listDirectorySync(remoteId, config, "")
+        } else {
+            rcloneEngine.listDirectorySync(entity, config, "")
+        }
         val rootDocId = "$remoteId:"
         docDao.deleteByParentSync(rootDocId)
         docDao.upsertAllSync(items.map { it.toEntity(rootDocId) })
-        val verify = rcloneEngine.verifyConnection(entity, config)
+        val verify = if (directDrive) {
+            driveApiClient.verifyAndAbout(remoteId, config)
+        } else {
+            rcloneEngine.verifyConnection(entity, config)
+        }
         val (used, total) = verify.getOrDefault(entity.usedBytes to entity.totalBytes)
         val finalStatus = if (entity.isMounted) VolumeSyncStatus.MOUNTED.name else VolumeSyncStatus.PAUSED.name
         remoteDao.updateSyncStats(remoteId, System.currentTimeMillis(), finalStatus, used, total)
@@ -138,6 +159,7 @@ class RemoteRepository(
     }
 
     suspend fun unmountAndDeleteRemote(remoteId: String) = withContext(Dispatchers.IO) {
+        driveApiClient.clearCachesForRemote(remoteId)
         docDao.deleteAllForRemoteSync(remoteId)
         remoteDao.deleteById(remoteId)
         rcloneEngine.getLocalMountDir(remoteId).deleteRecursively()
@@ -167,7 +189,11 @@ class RemoteRepository(
         val (remoteId, relPath) = parseDocumentId(parentDocumentId)
         val entity = remoteDao.getByIdSync(remoteId) ?: return emptyList()
         val config = decryptConfig(entity)
-        val liveItems = rcloneEngine.listDirectorySync(entity, config, relPath)
+        val liveItems = if (isDirectDrive(entity, config)) {
+            driveApiClient.listDirectorySync(remoteId, config, relPath)
+        } else {
+            rcloneEngine.listDirectorySync(entity, config, relPath)
+        }
         docDao.deleteByParentSync(parentDocumentId)
         if (liveItems.isNotEmpty()) {
             docDao.upsertAllSync(liveItems.map { it.toEntity(parentDocumentId) })
@@ -200,7 +226,17 @@ class RemoteRepository(
     }
 
     fun searchSafDocumentsSync(rootId: String, query: String): List<RemoteFileItem> {
-        return docDao.searchSync(rootId, query).map { it.toDomain() }
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
+        val entity = remoteDao.getByIdSync(rootId)
+        if (entity != null) {
+            val config = decryptConfig(entity)
+            if (isDirectDrive(entity, config)) {
+                val live = driveApiClient.searchFilesSync(rootId, config, cleanQuery)
+                if (live.isNotEmpty()) return live
+            }
+        }
+        return docDao.searchSync(rootId, cleanQuery).map { it.toDomain() }
     }
 
     fun prepareLocalReadFileSync(documentId: String): File? {
@@ -208,8 +244,20 @@ class RemoteRepository(
         val entity = remoteDao.getByIdSync(remoteId) ?: return null
         val config = decryptConfig(entity)
         val stagingFile = File(rcloneEngine.getLocalMountDir(remoteId), relPath)
-        val ok = rcloneEngine.downloadFileSync(entity, config, relPath, stagingFile)
+        val ok = if (isDirectDrive(entity, config)) {
+            driveApiClient.downloadFileSync(remoteId, config, relPath, stagingFile)
+        } else {
+            rcloneEngine.downloadFileSync(entity, config, relPath, stagingFile)
+        }
         return if (ok && stagingFile.exists()) stagingFile else null
+    }
+
+    fun prepareRemoteThumbnailSync(documentId: String, destFile: File): Boolean? {
+        val (remoteId, relPath) = parseDocumentId(documentId)
+        val entity = remoteDao.getByIdSync(remoteId) ?: return null
+        val config = decryptConfig(entity)
+        if (!isDirectDrive(entity, config)) return null
+        return driveApiClient.downloadThumbnailSync(remoteId, config, relPath, destFile)
     }
 
     fun prepareLocalWriteFileSync(documentId: String): File? {
@@ -224,7 +272,11 @@ class RemoteRepository(
         val (remoteId, relPath) = parseDocumentId(documentId)
         val entity = remoteDao.getByIdSync(remoteId) ?: return
         val config = decryptConfig(entity)
-        rcloneEngine.uploadFileSync(entity, config, relPath, stagingFile)
+        if (isDirectDrive(entity, config)) {
+            driveApiClient.uploadFileSync(remoteId, config, relPath, stagingFile)
+        } else {
+            rcloneEngine.uploadFileSync(entity, config, relPath, stagingFile)
+        }
         val parentRel = relPath.substringBeforeLast('/', "")
         val parentDocId = "$remoteId:$parentRel"
         val fileName = relPath.substringAfterLast('/')
@@ -253,7 +305,14 @@ class RemoteRepository(
         val childDocId = "$remoteId:$childRel"
         val isDir = mimeType == DocumentsContract.Document.MIME_TYPE_DIR
 
-        val ok = if (isDir) {
+        val ok = if (isDirectDrive(entity, config)) {
+            if (isDir) {
+                driveApiClient.createDirectorySync(remoteId, config, childRel)
+            } else {
+                val file = prepareLocalWriteFileSync(childDocId) ?: return null
+                driveApiClient.uploadFileSync(remoteId, config, childRel, file)
+            }
+        } else if (isDir) {
             rcloneEngine.createDirectorySync(entity, config, childRel)
         } else {
             val file = prepareLocalWriteFileSync(childDocId) ?: return null
@@ -285,7 +344,11 @@ class RemoteRepository(
         val config = decryptConfig(entity)
         val existing = getSafDocumentSync(documentId)
         val isDir = existing?.isDirectory ?: File(rcloneEngine.getLocalMountDir(remoteId), relPath).isDirectory
-        val ok = rcloneEngine.deleteItemSync(entity, config, relPath, isDir)
+        val ok = if (isDirectDrive(entity, config)) {
+            driveApiClient.deleteItemSync(remoteId, config, relPath)
+        } else {
+            rcloneEngine.deleteItemSync(entity, config, relPath, isDir)
+        }
         if (ok) {
             docDao.deleteSubtreeSync(documentId)
             val parentRel = relPath.substringBeforeLast('/', "")
@@ -303,7 +366,11 @@ class RemoteRepository(
         val safeNewName = newDisplayName.replace("/", "_")
         val newRel = if (parentRel.isEmpty()) safeNewName else "$parentRel/$safeNewName"
         val newDocId = "$remoteId:$newRel"
-        val ok = rcloneEngine.renameItemSync(entity, config, oldRel, newRel)
+        val ok = if (isDirectDrive(entity, config)) {
+            driveApiClient.renameOrMoveSync(remoteId, config, oldRel, newRel)
+        } else {
+            rcloneEngine.renameItemSync(entity, config, oldRel, newRel)
+        }
         if (!ok) return null
 
         val oldEntity = docDao.getByIdSync(documentId)
@@ -336,7 +403,12 @@ class RemoteRepository(
         val targetDocId = "$dstRemoteId:$targetRel"
 
         if (existing.isDirectory) {
-            if (!rcloneEngine.createDirectorySync(dstEntity, dstConfig, targetRel)) return null
+            val dirCreated = if (isDirectDrive(dstEntity, dstConfig)) {
+                driveApiClient.createDirectorySync(dstRemoteId, dstConfig, targetRel)
+            } else {
+                rcloneEngine.createDirectorySync(dstEntity, dstConfig, targetRel)
+            }
+            if (!dirCreated) return null
             docDao.upsertSync(
                 CachedDocumentEntity(
                     documentId = targetDocId,
@@ -354,13 +426,35 @@ class RemoteRepository(
             for (child in children) {
                 copySafDocumentSync(child.documentId, targetDocId)
             }
+        } else if (srcRemoteId == dstRemoteId && isDirectDrive(srcEntity, srcConfig)) {
+            if (!driveApiClient.copyItemSync(srcRemoteId, srcConfig, srcRel, dstParentRel, existing.name)) {
+                return null
+            }
+            docDao.upsertSync(
+                CachedDocumentEntity(
+                    documentId = targetDocId,
+                    remoteId = dstRemoteId,
+                    parentDocumentId = targetParentDocumentId,
+                    relativePath = targetRel,
+                    displayName = existing.name,
+                    mimeType = existing.mimeType,
+                    sizeBytes = existing.sizeBytes,
+                    lastModifiedMs = System.currentTimeMillis(),
+                    isDirectory = false
+                )
+            )
         } else {
             val localSrc = prepareLocalReadFileSync(sourceDocumentId) ?: return null
             val stagingDst = prepareLocalWriteFileSync(targetDocId) ?: return null
             if (localSrc.absolutePath != stagingDst.absolutePath) {
                 localSrc.copyTo(stagingDst, overwrite = true)
             }
-            if (!rcloneEngine.uploadFileSync(dstEntity, dstConfig, targetRel, stagingDst)) return null
+            val uploaded = if (isDirectDrive(dstEntity, dstConfig)) {
+                driveApiClient.uploadFileSync(dstRemoteId, dstConfig, targetRel, stagingDst)
+            } else {
+                rcloneEngine.uploadFileSync(dstEntity, dstConfig, targetRel, stagingDst)
+            }
+            if (!uploaded) return null
             docDao.upsertSync(
                 CachedDocumentEntity(
                     documentId = targetDocId,
@@ -394,7 +488,12 @@ class RemoteRepository(
             val name = srcRel.substringAfterLast('/')
             val newRel = if (dstParentRel.isEmpty()) name else "$dstParentRel/$name"
             val newDocId = "$srcRemoteId:$newRel"
-            if (!rcloneEngine.renameItemSync(entity, config, srcRel, newRel)) return null
+            val moved = if (isDirectDrive(entity, config)) {
+                driveApiClient.renameOrMoveSync(srcRemoteId, config, srcRel, newRel)
+            } else {
+                rcloneEngine.renameItemSync(entity, config, srcRel, newRel)
+            }
+            if (!moved) return null
 
             val oldEntity = docDao.getByIdSync(sourceDocumentId)
             docDao.deleteSubtreeSync(sourceDocumentId)
@@ -434,9 +533,60 @@ class RemoteRepository(
         }
     }
 
+    private fun persistRefreshedAccessToken(remoteId: String, newToken: String) {
+        runCatching {
+            val entity = remoteDao.getByIdSync(remoteId) ?: return
+            val existing = decryptConfig(entity).toMutableMap()
+            existing["access_token"] = newToken
+            val json = JSONObject().apply {
+                existing.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+            }.toString()
+            remoteDao.updateEncryptedConfigSync(remoteId, crypto.encrypt(json))
+        }
+    }
+
+    private fun isDirectDrive(entity: MountedRemoteEntity, config: Map<String, String>): Boolean =
+        GoogleDriveApiClient.isGoogleIdentityDrive(entity.providerId, config)
+
+    suspend fun exportRcloneConfigText(): String = withContext(Dispatchers.IO) {
+        val all = remoteDao.getAll()
+        if (all.isEmpty()) return@withContext ""
+        val sb = StringBuilder()
+        for (entity in all) {
+            val rawCfg = decryptConfig(entity)
+            sb.append("[").append(entity.rcloneSectionName).append("]\n")
+            sb.append("type = ").append(entity.providerId).append("\n")
+            if (isDirectDrive(entity, rawCfg)) {
+                sb.append("scope = drive\n")
+                val existingToken = rawCfg["token"]
+                if (!existingToken.isNullOrBlank()) {
+                    sb.append("token = ").append(existingToken).append("\n")
+                } else {
+                    val accessToken = rawCfg["access_token"].orEmpty()
+                    if (accessToken.isNotBlank()) {
+                        val tokenJson = JSONObject().apply {
+                            put("access_token", accessToken)
+                            put("token_type", "Bearer")
+                        }.toString()
+                        sb.append("token = ").append(tokenJson).append("\n")
+                    }
+                }
+            } else {
+                for ((k, v) in rawCfg) {
+                    if (v.isNotBlank()) {
+                        sb.append(k).append(" = ").append(v).append("\n")
+                    }
+                }
+            }
+            sb.append("\n")
+        }
+        sb.toString().trimEnd() + "\n"
+    }
+
     private suspend fun syncRcloneConfFile() {
         val all = remoteDao.getAll()
         val pairs = all.map { it to decryptConfig(it) }
+            .filterNot { (entity, cfg) -> isDirectDrive(entity, cfg) }
         rcloneEngine.writeRcloneConfig(pairs)
     }
 

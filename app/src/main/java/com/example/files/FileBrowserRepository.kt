@@ -11,6 +11,7 @@ import com.example.model.FileSortField
 import com.example.model.GoogleDriveSafStatus
 import com.example.model.MountedRemote
 import com.example.model.RenameToken
+import com.example.model.SearchStorageGroup
 import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
@@ -38,7 +39,7 @@ class FileBrowserRepository(
             .sortedBy { it.name.lowercase(Locale.US) }
 
         val remoteVolumes = buildList {
-            if (driveSafStatus.isAvailable) {
+            if (driveSafStatus.isAvailable && !driveSafStatus.linkedTreeUri.isNullOrBlank()) {
                 add(
                     StorageVolumeInfo(
                         id = SafDriveBridge.DRIVE_SAF_STORAGE_ID,
@@ -47,7 +48,7 @@ class FileBrowserRepository(
                         rootPath = "",
                         providerId = "drive",
                         treeUri = driveSafStatus.linkedTreeUri,
-                        isLinkedSaf = !driveSafStatus.linkedTreeUri.isNullOrBlank()
+                        isLinkedSaf = true
                     )
                 )
             }
@@ -62,6 +63,7 @@ class FileBrowserRepository(
                             rootPath = "${remote.id}:",
                             remoteId = remote.id,
                             providerId = remote.providerId,
+                            usedBytes = remote.usedBytes,
                             freeBytes = if (remote.totalBytes != null && remote.usedBytes != null) {
                                 (remote.totalBytes - remote.usedBytes).coerceAtLeast(0L)
                             } else null,
@@ -74,9 +76,74 @@ class FileBrowserRepository(
         return internal + external + remoteVolumes
     }
 
+    suspend fun globalSearch(
+        query: String,
+        storages: List<StorageVolumeInfo>,
+        sortConfig: SortConfig,
+        showHidden: Boolean = false
+    ): List<SearchStorageGroup> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return@withContext emptyList()
+
+        storages.mapNotNull { storage ->
+            val raw: List<BrowserEntry> = when (storage.kind) {
+                StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                    localEngine.searchLocalStorage(storage, cleanQuery, showHidden = showHidden)
+                }
+                StorageKind.REMOTE -> {
+                    val remoteId = storage.remoteId ?: return@mapNotNull null
+                    val cachedOrDrive = remoteRepository.searchSafDocumentsSync(remoteId, cleanQuery)
+                    val remoteEntries = if (cachedOrDrive.isNotEmpty()) {
+                        cachedOrDrive
+                    } else {
+                        remoteRepository.listSafChildrenSync("$remoteId:").filter {
+                            it.name.contains(cleanQuery, ignoreCase = true)
+                        }
+                    }
+                    remoteEntries.mapNotNull { item ->
+                        if (!showHidden && isHiddenPathOrName(item.name, item.path)) {
+                            return@mapNotNull null
+                        }
+                        val ext = if (item.isDirectory) "" else item.name.substringAfterLast('.', "").lowercase(Locale.US)
+                        BrowserEntry(
+                            id = item.documentId,
+                            name = item.name,
+                            path = item.path,
+                            isDirectory = item.isDirectory,
+                            sizeBytes = item.sizeBytes,
+                            createdAtMs = item.lastModifiedMs,
+                            lastModifiedMs = item.lastModifiedMs,
+                            lastAccessedMs = item.lastModifiedMs,
+                            mimeType = if (item.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else item.mimeType,
+                            extension = ext,
+                            storageId = storage.id,
+                            storageKind = StorageKind.REMOTE,
+                            remoteId = remoteId,
+                            childCount = null
+                        )
+                    }
+                }
+                StorageKind.SAF_TREE -> {
+                    val treeUri = storage.treeUri ?: return@mapNotNull null
+                    SafDriveBridge.listTreeChildren(context, treeUri, null, storage.id)
+                        .filter {
+                            it.name.contains(cleanQuery, ignoreCase = true) &&
+                                (showHidden || !LocalStorageEngine.isHiddenOrSystemEntry(it.name))
+                        }
+                }
+            }
+            if (raw.isEmpty()) null
+            else SearchStorageGroup(
+                storage = storage,
+                entries = sortEntries(raw, sortConfig, foldersFirst = true)
+            )
+        }
+    }
+
     suspend fun loadEntries(
         location: BrowserLocation,
-        sortConfig: SortConfig
+        sortConfig: SortConfig,
+        showHidden: Boolean = false
     ): List<BrowserEntry> = withContext(Dispatchers.IO) {
         when (location) {
             is BrowserLocation.Home -> emptyList()
@@ -87,7 +154,7 @@ class FileBrowserRepository(
             is BrowserLocation.Directory -> {
                 val raw = when (location.storage.kind) {
                     StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
-                        localEngine.listDirectory(location.storage, location.relativePath)
+                        localEngine.listDirectory(location.storage, location.relativePath, showHidden)
                     }
                     StorageKind.SAF_TREE -> {
                         val treeUri = location.storage.treeUri ?: return@withContext emptyList()
@@ -98,12 +165,18 @@ class FileBrowserRepository(
                             treeUriString = treeUri,
                             parentDocumentId = parentDocId,
                             storageId = location.storage.id
-                        )
+                        ).let { list ->
+                            if (showHidden) list
+                            else list.filterNot { LocalStorageEngine.isHiddenOrSystemEntry(it.name) }
+                        }
                     }
                     StorageKind.REMOTE -> {
                         val remoteId = location.storage.remoteId ?: return@withContext emptyList()
                         val docId = "$remoteId:${location.relativePath.trim('/')}"
-                        remoteRepository.listSafChildrenSync(docId).map { item ->
+                        remoteRepository.listSafChildrenSync(docId).mapNotNull { item ->
+                            if (!showHidden && LocalStorageEngine.isHiddenOrSystemEntry(item.name)) {
+                                return@mapNotNull null
+                            }
                             val ext = if (item.isDirectory) "" else item.name.substringAfterLast('.', "").lowercase(Locale.US)
                             BrowserEntry(
                                 id = item.documentId,
@@ -126,6 +199,13 @@ class FileBrowserRepository(
                 }
                 sortEntries(raw, sortConfig, foldersFirst = true)
             }
+        }
+    }
+
+    private fun isHiddenPathOrName(name: String, path: String): Boolean {
+        if (LocalStorageEngine.isHiddenOrSystemEntry(name)) return true
+        return path.split('/').any { seg ->
+            seg.isNotBlank() && LocalStorageEngine.isHiddenOrSystemEntry(seg)
         }
     }
 
@@ -553,6 +633,91 @@ class FileBrowserRepository(
         val staged = File(shareDir, LocalStorageEngine.sanitizeName(name))
         file.copyTo(staged, overwrite = true)
         return staged
+    }
+
+    data class IncomingShareItem(
+        val uri: Uri? = null,
+        val textPayload: String? = null,
+        val displayName: String,
+        val mimeType: String
+    )
+
+    suspend fun importSharedItems(
+        items: List<IncomingShareItem>,
+        destination: BrowserLocation.Directory
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (items.isEmpty()) error("No files found to save")
+            var saved = 0
+            val stageDir = File(context.cacheDir, "incoming_share_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                for (item in items) {
+                    val safeName = LocalStorageEngine.sanitizeName(item.displayName)
+                    val staged = File(stageDir, safeName)
+                    val copiedBytes = when {
+                        item.uri != null -> {
+                            val input = if (item.uri.scheme == android.content.ContentResolver.SCHEME_FILE && !item.uri.path.isNullOrBlank()) {
+                                File(item.uri.path!!).takeIf { it.exists() && it.isFile }?.inputStream()
+                            } else {
+                                null
+                            } ?: context.contentResolver.openInputStream(item.uri)
+                                ?: error("Cannot read ${item.displayName}")
+                            input.use { src ->
+                                staged.outputStream().use { out ->
+                                    src.copyTo(out)
+                                }
+                            }
+                            true
+                        }
+                        item.textPayload != null -> {
+                            staged.writeText(item.textPayload)
+                            true
+                        }
+                        else -> false
+                    }
+                    if (!copiedBytes || !staged.exists()) continue
+
+                    when (destination.storage.kind) {
+                        StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                            val destDir = resolveLocalDirectory(destination.storage, destination.relativePath)
+                            destDir.mkdirs()
+                            val target = uniqueLocalFile(destDir, safeName)
+                            staged.copyTo(target, overwrite = true)
+                            saved++
+                        }
+                        StorageKind.REMOTE -> {
+                            val remoteId = destination.storage.remoteId ?: error("Remote not found")
+                            val relDir = destination.relativePath.trim('/')
+                            val targetRel = if (relDir.isEmpty()) safeName else "$relDir/$safeName"
+                            val docId = "$remoteId:$targetRel"
+                            val writeFile = remoteRepository.prepareLocalWriteFileSync(docId)
+                                ?: error("Cannot prepare write to ${destination.storage.name}")
+                            staged.copyTo(writeFile, overwrite = true)
+                            remoteRepository.commitLocalWriteSync(docId, writeFile)
+                            saved++
+                        }
+                        StorageKind.SAF_TREE -> {
+                            val treeUri = destination.storage.treeUri ?: error("Drive folder not linked")
+                            val parentDocId = destination.safTrail.lastOrNull()?.first
+                                ?: destination.relativePath.takeIf { it.isNotBlank() }
+                            SafDriveBridge.uploadLocalFileToTree(
+                                context = context,
+                                treeUriString = treeUri,
+                                parentDocId = parentDocId,
+                                fileName = safeName,
+                                mimeType = item.mimeType.ifBlank { "*/*" },
+                                srcFile = staged
+                            ).getOrThrow()
+                            saved++
+                        }
+                    }
+                }
+            } finally {
+                stageDir.deleteRecursively()
+            }
+            if (saved == 0) error("No files were saved")
+            saved
+        }
     }
 
     private fun uploadLocalDirectoryToRemote(localDir: File, remoteId: String, remoteRel: String) {

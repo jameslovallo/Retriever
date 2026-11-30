@@ -2,15 +2,30 @@ package com.example
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ProviderInfo
+import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.files.FileBrowserRepository
@@ -60,7 +75,7 @@ class ExampleRobolectricTest {
 
     @Test
     @Config(sdk = [29])
-    fun permissionsGateShownUntilGrantedThenShowsBottomNavAndCustomFilesHome() {
+    fun permissionsGateShownUntilGrantedThenShowsUnifiedFilesHomeRemotesSheetAndSearch() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val shadowApp = shadowOf(app)
         shadowApp.denyPermissions(
@@ -81,21 +96,38 @@ class ExampleRobolectricTest {
             scenario.recreate()
             composeRule.waitForIdle()
 
-            // Bottom navigation bar & custom Files Home screen with Favorites header
-            composeRule.onNodeWithTag("tab_files").assertIsDisplayed()
-            composeRule.onNodeWithTag("tab_remotes").assertIsDisplayed()
+            // Bottom pager tabs removed; unified Home shows Favorites (2 cols) & Remotes
+            composeRule.onNodeWithTag("tab_files").assertDoesNotExist()
+            composeRule.onNodeWithTag("tab_remotes").assertDoesNotExist()
             composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
             composeRule.onNodeWithTag("favorites_header").assertIsDisplayed().assertTextEquals("Favorites")
+            composeRule.onNodeWithTag("remotes_header").assertIsDisplayed().assertTextEquals("Remotes")
             composeRule.onNodeWithTag("shortcut_card_documents").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_downloads").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
             composeRule.onNodeWithTag("shortcut_card_videos").assertIsDisplayed()
-            composeRule.onNodeWithTag("storage_card_internal").assertIsDisplayed()
+            composeRule.onNodeWithTag("storage_card_internal", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("storage_card_internal")
+                .assertTextContains("used", substring = true, ignoreCase = true)
 
-            // Switching to Remotes tab reveals providers grid
-            composeRule.onNodeWithTag("tab_remotes").performClick()
+            // Tapping Edit on Remotes heading opens simplified Remotes list (no filters/redundant headings)
+            composeRule.onNodeWithTag("edit_remotes_button").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("providers_grid").assertIsDisplayed()
+            composeRule.onNodeWithTag("provider_card_drive").assertIsDisplayed()
+            composeRule.onNodeWithTag("provider_search_input").assertDoesNotExist()
+            composeRule.onNodeWithText("Add Remote").assertDoesNotExist()
+            composeRule.onNodeWithText("Mounted").assertDoesNotExist()
+            composeRule.onNodeWithTag("close_remotes_sheet_button").performClick()
+            composeRule.waitForIdle()
+
+            // Tapping Search replaces Files title with inline Search input and shows results pane
+            composeRule.onNodeWithTag("home_search_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 2_000) {
+                composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("global_search_input").assertIsDisplayed()
+            composeRule.onNodeWithTag("global_search_results").assertIsDisplayed()
         }
     }
 
@@ -354,7 +386,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun listStoragesShowsInternalFirstThenRemotesAlphabeticallyIncludingGoogleDriveSaf() {
+    fun listStoragesShowsInternalFirstThenRemotesAlphabeticallyWithOnlyLinkedSaf() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val repo = app.fileBrowserRepository
         val remotes = listOf(
@@ -383,19 +415,185 @@ class ExampleRobolectricTest {
                 createdAt = 2L
             )
         )
-        val safStatus = com.example.model.GoogleDriveSafStatus(
+        val unlinkedSaf = com.example.model.GoogleDriveSafStatus(
             isAvailable = true,
-            authority = "com.google.android.apps.docs.storage"
+            authority = "com.google.android.apps.docs.storage",
+            linkedTreeUri = null
         )
 
-        val ordered = repo.listStorages(remotes, safStatus)
-        assertEquals(StorageKind.INTERNAL, ordered.first().kind)
-        assertEquals("Internal storage", ordered.first().name)
-
-        val remoteNames = ordered.dropWhile {
+        val orderedUnlinked = repo.listStorages(remotes, unlinkedSaf)
+        assertEquals(StorageKind.INTERNAL, orderedUnlinked.first().kind)
+        assertEquals("Internal storage", orderedUnlinked.first().name)
+        val unlinkedNames = orderedUnlinked.dropWhile {
             it.kind == StorageKind.INTERNAL || it.kind == StorageKind.EXTERNAL
         }.map { it.name }
-        assertEquals(listOf("Alpha Box", "Google Drive (SAF)", "Zeta Bucket"), remoteNames)
+        assertEquals(listOf("Alpha Box", "Zeta Bucket"), unlinkedNames)
+
+        val linkedSaf = unlinkedSaf.copy(linkedTreeUri = "content://com.google.android.apps.docs.storage/tree/root")
+        val linkedNames = repo.listStorages(remotes, linkedSaf).dropWhile {
+            it.kind == StorageKind.INTERNAL || it.kind == StorageKind.EXTERNAL
+        }.map { it.name }
+        assertEquals(listOf("Alpha Box", "Google Drive (SAF)", "Zeta Bucket"), linkedNames)
+    }
+
+    @Test
+    fun googleDriveApiClientSupportsFullOperationsAndSilentTokenRefresh() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val baseUrl = "http://127.0.0.1:${server.localPort}/drive/v3"
+        val uploadBase = "http://127.0.0.1:${server.localPort}/upload/drive/v3"
+        val requestsSeen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        val serverThread = Thread {
+            while (running.get()) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                runCatching {
+                    sock.use { s ->
+                        val input = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val requestLine = input.readLine() ?: return@use
+                        var contentLen = 0
+                        var authHeader = ""
+                        while (true) {
+                            val h = input.readLine() ?: break
+                            if (h.isEmpty()) break
+                            if (h.startsWith("Content-Length:", ignoreCase = true)) {
+                                contentLen = h.substringAfter(':').trim().toIntOrNull() ?: 0
+                            } else if (h.startsWith("Authorization:", ignoreCase = true)) {
+                                authHeader = h.substringAfter(':').trim()
+                            }
+                        }
+                        if (contentLen > 0) {
+                            val buf = CharArray(contentLen)
+                            var read = 0
+                            while (read < contentLen) {
+                                val r = input.read(buf, read, contentLen - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                        }
+
+                        requestsSeen.add("$requestLine [$authHeader]")
+
+                        fun writeHttp(status: String, contentType: String, bytes: ByteArray) {
+                            val out = s.getOutputStream()
+                            val headers = "HTTP/1.1 $status\r\nContent-Type: $contentType\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                            out.write(headers.toByteArray(Charsets.ISO_8859_1))
+                            out.write(bytes)
+                            out.flush()
+                        }
+
+                        if (!requestLine.contains("/thumb/thumb1") && authHeader == "Bearer expired_tok") {
+                            writeHttp("401 Unauthorized", "application/json", """{"error":{"code":401}}""".toByteArray())
+                            return@use
+                        }
+
+                        val decodedReq = runCatching { java.net.URLDecoder.decode(requestLine, "UTF-8") }.getOrDefault(requestLine)
+                        when {
+                            requestLine.startsWith("GET /drive/v3/about") -> {
+                                val json = """{"storageQuota":{"usage":"1024","limit":"16106127360"},"user":{"emailAddress":"alex@example.com"}}"""
+                                writeHttp("200 OK", "application/json", json.toByteArray())
+                            }
+                            requestLine.startsWith("GET /drive/v3/files?") && decodedReq.contains("name = ") -> {
+                                val json = if (decodedReq.contains("name = 'new.txt'") || decodedReq.contains("name = 'Exports'")) {
+                                    """{"files":[]}"""
+                                } else {
+                                    """{"files":[{"id":"file_1","mimeType":"text/plain"}]}"""
+                                }
+                                writeHttp("200 OK", "application/json", json.toByteArray())
+                            }
+                            requestLine.startsWith("GET /drive/v3/files?") -> {
+                                val json = """{"files":[{"id":"dir_1","name":"Photos","mimeType":"application/vnd.google-apps.folder","modifiedTime":"2026-11-29T10:00:00.000Z"},{"id":"file_1","name":"notes.txt","mimeType":"text/plain","size":"11","modifiedTime":"2026-11-29T10:01:00.000Z","thumbnailLink":"http://127.0.0.1:${server.localPort}/thumb/thumb1"}]}"""
+                                writeHttp("200 OK", "application/json", json.toByteArray())
+                            }
+                            requestLine.startsWith("GET /drive/v3/files/file_1?alt=media") -> {
+                                writeHttp("200 OK", "text/plain", "hello drive".toByteArray())
+                            }
+                            requestLine.startsWith("GET /thumb/thumb1") -> {
+                                writeHttp("200 OK", "image/jpeg", byteArrayOf(1, 2, 3, 4))
+                            }
+                            requestLine.startsWith("POST /drive/v3/files?") -> {
+                                writeHttp("200 OK", "application/json", """{"id":"dir_new"}""".toByteArray())
+                            }
+                            requestLine.startsWith("POST /upload/drive/v3/files?uploadType=multipart") -> {
+                                writeHttp("200 OK", "application/json", """{"id":"file_uploaded","mimeType":"text/plain"}""".toByteArray())
+                            }
+                            requestLine.startsWith("PATCH /upload/drive/v3/files/") -> {
+                                writeHttp("200 OK", "application/json", """{"id":"file_uploaded"}""".toByteArray())
+                            }
+                            requestLine.startsWith("POST /drive/v3/files/file_1/copy") -> {
+                                writeHttp("200 OK", "application/json", """{"id":"file_copy"}""".toByteArray())
+                            }
+                            requestLine.startsWith("PATCH /drive/v3/files/") -> {
+                                writeHttp("200 OK", "application/json", """{"id":"file_1"}""".toByteArray())
+                            }
+                            else -> writeHttp("404 Not Found", "text/plain", "missing".toByteArray())
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val updatedTokens = mutableListOf<Pair<String, String>>()
+        try {
+            val client = com.example.drive.GoogleDriveApiClient(
+                context = app,
+                driveApiBaseUrl = baseUrl,
+                uploadApiBaseUrl = uploadBase,
+                tokenRefresher = { email, stale ->
+                    assertEquals("alex@example.com", email)
+                    assertEquals("expired_tok", stale)
+                    "fresh_tok"
+                },
+                onTokenUpdated = { remoteId, newToken ->
+                    updatedTokens.add(remoteId to newToken)
+                }
+            )
+            val cfg = mapOf(
+                "auth_mode" to com.example.drive.GoogleDriveApiClient.AUTH_MODE_GOOGLE_IDENTITY,
+                "access_token" to "expired_tok",
+                "account_email" to "alex@example.com"
+            )
+
+            // 1. Triggers 401 -> silent refresh -> retries and returns quota
+            val about = client.verifyAndAbout("drv1", cfg).getOrThrow()
+            assertEquals(1024L, about.first)
+            assertEquals(16106127360L, about.second)
+            assertEquals(listOf("drv1" to "fresh_tok"), updatedTokens)
+
+            // 2. Top-level Drive listing
+            val rootItems = client.listDirectorySync("drv1", cfg, "")
+            assertEquals(2, rootItems.size)
+            assertTrue(rootItems[0].isDirectory)
+            assertEquals("Photos", rootItems[0].name)
+            assertEquals("notes.txt", rootItems[1].name)
+
+            // 3. Download content & thumbnail
+            val tempDir = File(app.cacheDir, "drv_test_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                val downloaded = File(tempDir, "notes.txt")
+                assertTrue(client.downloadFileSync("drv1", cfg, "notes.txt", downloaded))
+                assertEquals("hello drive", downloaded.readText())
+
+                val thumb = File(tempDir, "thumb.jpg")
+                assertTrue(client.downloadThumbnailSync("drv1", cfg, "notes.txt", thumb))
+                assertTrue(thumb.length() == 4L)
+
+                // 4. Mkdir, Upload, Rename/Move, Copy, Trash
+                assertTrue(client.createDirectorySync("drv1", cfg, "Exports"))
+                val uploadSrc = File(tempDir, "new.txt").apply { writeText("payload") }
+                assertTrue(client.uploadFileSync("drv1", cfg, "new.txt", uploadSrc))
+                assertTrue(client.copyItemSync("drv1", cfg, "notes.txt", "Photos", "notes_copy.txt"))
+                assertTrue(client.renameOrMoveSync("drv1", cfg, "notes.txt", "Photos/notes_moved.txt"))
+                assertTrue(client.deleteItemSync("drv1", cfg, "Photos/notes_moved.txt"))
+            } finally {
+                tempDir.deleteRecursively()
+            }
+        } finally {
+            running.set(false)
+            runCatching { server.close() }
+            serverThread.join(1000)
+        }
     }
 
     @Test
@@ -414,27 +612,63 @@ class ExampleRobolectricTest {
 
     @Test
     @Config(sdk = [29], qualifiers = "w960dp-h600dp-land")
-    fun persistentSidebarShownOnSmallTabletLandscape() {
+    fun persistentSidebarOpensInternalStorageByDefaultAndSupportsTreeBreadcrumbsAndSearch() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
             Manifest.permission.READ_EXTERNAL_STORAGE,
             Manifest.permission.WRITE_EXTERNAL_STORAGE
         )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val testFolder = File(internalRoot, "RoverTreeFolder_${System.currentTimeMillis()}").apply { mkdirs() }
 
-        ActivityScenario.launch(MainActivity::class.java).use {
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
-            composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
-            composeRule.onNodeWithTag("drawer_storage_card_internal").assertIsDisplayed()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty() ||
+                        composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty() ||
+                        composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_storage_card_internal").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
 
-            composeRule.onNodeWithTag("drawer_storage_card_internal").performClick()
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                // Open nested folder to verify expressive tree view breadcrumbs + long press actions
+                composeRule.onNodeWithText(testFolder.name).performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("drawer_tree_node_0").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("drawer_breadcrumb_tree").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_tree_node_0").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_rename").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("action_rename").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("action_delete").performScrollTo().assertIsDisplayed()
+
+                // Toggle favorite to close the sheet naturally and trigger global search from sidebar
+                composeRule.onNodeWithTag("action_favorite").performScrollTo().performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("drawer_search_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("global_search_input").assertIsDisplayed()
+                composeRule.onNodeWithTag("global_search_results").assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_breadcrumb_tree").assertDoesNotExist()
+
+                composeRule.onNodeWithTag("global_search_input").performTextInput("RoverTreeFolder")
+                shadowOf(android.os.Looper.getMainLooper()).idleFor(
+                    300L,
+                    java.util.concurrent.TimeUnit.MILLISECONDS
+                )
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("search_group_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("search_group_internal").assertIsDisplayed()
             }
-            composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
-            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+        } finally {
+            testFolder.deleteRecursively()
         }
     }
 
@@ -454,6 +688,324 @@ class ExampleRobolectricTest {
                 composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun globalSearchGroupsMatchingFilesByStorage(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val tempRoot = File(app.cacheDir, "search_test_${System.currentTimeMillis()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val sub = File(tempRoot, "Work").apply { mkdirs() }
+            File(sub, "QuarterlyReport.pdf").writeText("pdf-data")
+            File(sub, "Other.txt").writeText("other")
+
+            val localEngine = LocalStorageEngine(app, internalRootOverride = tempRoot)
+            val repo = FileBrowserRepository(app, app.repository, localEngine)
+            val storages = repo.listStorages(emptyList())
+
+            val groups = repo.globalSearch(
+                query = "Quarterly",
+                storages = storages,
+                sortConfig = SortConfig(FileSortField.NAME, ascending = true)
+            )
+            assertEquals(1, groups.size)
+            assertEquals("Internal storage", groups.first().storage.name)
+            assertEquals(listOf("QuarterlyReport.pdf"), groups.first().entries.map { it.name })
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun hiddenFilesAndSystemThumbnailsAreHiddenByDefaultAndToggleable(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val tempRoot = File(app.cacheDir, "hidden_test_${System.currentTimeMillis()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            File(tempRoot, "Notes.txt").writeText("visible")
+            File(tempRoot, ".env").writeText("secret=1")
+            File(tempRoot, ".nomedia").writeText("")
+            val thumbs = File(tempRoot, ".thumbnails").apply { mkdirs() }
+            File(thumbs, "thumb_1.jpg").writeText("thumb")
+
+            val engine = LocalStorageEngine(app, internalRootOverride = tempRoot)
+            val repo = FileBrowserRepository(app, app.repository, engine)
+            val internal = repo.listStorages(emptyList()).first()
+            val dirLoc = com.example.model.BrowserLocation.Directory(internal, "")
+            val sort = SortConfig(FileSortField.NAME, ascending = true)
+
+            val defaultEntries = repo.loadEntries(dirLoc, sort, showHidden = false)
+            assertEquals(listOf("Notes.txt"), defaultEntries.map { it.name })
+
+            val defaultSearch = repo.globalSearch("thumb", listOf(internal), sort, showHidden = false)
+            assertTrue(defaultSearch.isEmpty())
+
+            val shownEntries = repo.loadEntries(dirLoc, sort, showHidden = true)
+            assertEquals(
+                listOf(".thumbnails", ".env", ".nomedia", "Notes.txt"),
+                shownEntries.map { it.name }
+            )
+
+            val shownSearch = repo.globalSearch("thumb", listOf(internal), sort, showHidden = true)
+            assertEquals(1, shownSearch.size)
+            assertTrue(shownSearch.first().entries.any { it.name == "thumb_1.jpg" })
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun shareToPickerExtractsSendAndViewIntentsAndSavesViaDestinationSheet(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val sourceDir = File(app.cacheDir, "share_src_${System.currentTimeMillis()}").apply { mkdirs() }
+        val destRoot = File(app.cacheDir, "share_dst_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val fileA = File(sourceDir, "receipt.pdf").apply { writeText("pdf-bytes") }
+            val fileB = File(sourceDir, "photo.jpg").apply { writeText("jpg-bytes") }
+
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, Uri.fromFile(fileA))
+            }
+            val singleItems = com.example.share.ShareToPickerActivity.extractIncomingItems(
+                sendIntent,
+                app.contentResolver
+            )
+            assertEquals(1, singleItems.size)
+            assertEquals("receipt.pdf", singleItems.first().displayName)
+
+            val multiIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(
+                    Intent.EXTRA_STREAM,
+                    arrayListOf(Uri.fromFile(fileA), Uri.fromFile(fileB))
+                )
+            }
+            val multiItems = com.example.share.ShareToPickerActivity.extractIncomingItems(
+                multiIntent,
+                app.contentResolver
+            )
+            assertEquals(listOf("receipt.pdf", "photo.jpg"), multiItems.map { it.displayName })
+
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.fromFile(fileA), "application/pdf")
+            }
+            val viewItems = com.example.share.ShareToPickerActivity.extractIncomingItems(
+                viewIntent,
+                app.contentResolver
+            )
+            assertEquals(1, viewItems.size)
+            assertEquals("receipt.pdf", viewItems.first().displayName)
+
+            val engine = LocalStorageEngine(app, internalRootOverride = destRoot)
+            val repo = FileBrowserRepository(app, app.repository, engine)
+            val internal = repo.listStorages(emptyList()).first()
+            val targetFolder = File(destRoot, "Inbox").apply { mkdirs() }
+            val importedCount = repo.importSharedItems(
+                items = multiItems,
+                destination = com.example.model.BrowserLocation.Directory(internal, "Inbox")
+            ).getOrThrow()
+            assertEquals(2, importedCount)
+            assertEquals("pdf-bytes", File(targetFolder, "receipt.pdf").readText())
+            assertEquals("jpg-bytes", File(targetFolder, "photo.jpg").readText())
+
+            // Launch ShareToPickerActivity and confirm it renders the shared FolderDestinationSheet UI
+            ActivityScenario.launch<com.example.share.ShareToPickerActivity>(sendIntent).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("Internal storage").fetchSemanticsNodes().isNotEmpty() ||
+                        runCatching {
+                            composeRule.onNodeWithText("Save to Rover").assertExists()
+                            true
+                        }.getOrDefault(false)
+                }
+                composeRule.onNodeWithText("Save to Rover").assertIsDisplayed()
+                composeRule.onNodeWithText("Internal storage").assertIsDisplayed()
+                composeRule.onNodeWithText("Internal storage").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    runCatching {
+                        composeRule.onNodeWithText("Save here").assertExists()
+                        true
+                    }.getOrDefault(false)
+                }
+                composeRule.onNodeWithText("Save here").assertIsDisplayed()
+            }
+        } finally {
+            sourceDir.deleteRecursively()
+            destRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun oauthBrowserDetectsRcloneSuccessPageAndClosesAutomatically() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        assertFalse(
+            com.example.rclone.OAuthBrowserActivity.isRcloneSuccessPage(
+                url = "https://accounts.dropbox.com/oauth2/authorize",
+                title = "Success",
+                bodyText = "Success!"
+            )
+        )
+        assertFalse(
+            com.example.rclone.OAuthBrowserActivity.isRcloneSuccessPage(
+                url = "http://127.0.0.1:53682/auth?state=xyz",
+                title = "Sign in",
+                bodyText = "Redirecting..."
+            )
+        )
+        assertTrue(
+            com.example.rclone.OAuthBrowserActivity.isRcloneSuccessPage(
+                url = "http://127.0.0.1:53682/?code=abc&state=xyz",
+                title = "Success!",
+                bodyText = "All done. Please go back to rclone."
+            )
+        )
+        assertTrue(
+            com.example.rclone.OAuthBrowserActivity.isRcloneSuccessPage(
+                url = "http://localhost:53682/?code=abc",
+                title = "",
+                bodyText = "<h1>Success!</h1><p>All done.</p>"
+            )
+        )
+
+        val launchIntent = Intent(app, com.example.rclone.OAuthBrowserActivity::class.java).apply {
+            putExtra(com.example.rclone.OAuthBrowserActivity.EXTRA_URL, "about:blank")
+            putExtra(com.example.rclone.OAuthBrowserActivity.EXTRA_TITLE, "Dropbox")
+        }
+        ActivityScenario.launch<com.example.rclone.OAuthBrowserActivity>(launchIntent).use { scenario ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("oauth_webview").assertIsDisplayed()
+
+            app.oauthCompletedEvents.tryEmit(Unit)
+            composeRule.waitForIdle()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            scenario.onActivity { activity ->
+                assertTrue(activity.isFinishing)
+            }
+        }
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    @Config(sdk = [29])
+    fun gridViewIsDefaultOptionsAreOrderedGridThenListAndHoverActivatesThumbnailBorder() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val sampleFile = File(internalRoot, "RoverGridSample_${System.currentTimeMillis()}.txt").apply {
+            writeText("hello")
+        }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").assertIsDisplayed()
+                composeRule.onNodeWithTag("file_list_view").assertDoesNotExist()
+
+                // Hovering a grid item highlights via thumbnail border instead of card background
+                val borderMatcher = SemanticsMatcher.expectValue(
+                    com.example.ui.components.ThumbnailBorderActiveKey,
+                    true
+                )
+                composeRule.onNodeWithText(sampleFile.name).performMouseInput {
+                    enter(center)
+                }
+                composeRule.waitForIdle()
+                composeRule.onAllNodes(borderMatcher).fetchSemanticsNodes().let { nodes ->
+                    assertTrue(nodes.isNotEmpty())
+                }
+
+                // Open View & Sort sheet: Grid appears before List
+                composeRule.onNodeWithTag("view_sort_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("view_mode_icon").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("view_mode_icon").assertTextEquals("Grid")
+                composeRule.onNodeWithTag("view_mode_list").assertTextEquals("List")
+                val gridBounds = composeRule.onNodeWithTag("view_mode_icon").getBoundsInRoot()
+                val listBounds = composeRule.onNodeWithTag("view_mode_list").getBoundsInRoot()
+                assertTrue(gridBounds.left < listBounds.left)
+
+                composeRule.onNodeWithTag("view_mode_list").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_list_view").assertIsDisplayed()
+                composeRule.onNodeWithText(sampleFile.name).assertIsDisplayed()
+                composeRule.onNodeWithText("5 B").assertDoesNotExist()
+            }
+        } finally {
+            sampleFile.delete()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun longPressingMountedRemoteOpensConfigurationAndRemotesModalExportsConfig() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val repo = app.repository
+        val s3Provider = RcloneProviderCatalog.findById("s3")!!
+        val (mounted, exportedIni) = runBlocking {
+            val vol = repo.mountNewRemote(
+                provider = s3Provider,
+                volumeName = "Archive Bucket",
+                accountLabel = "archive",
+                configFields = mapOf("provider" to "AWS", "access_key_id" to "AKIA123")
+            ).getOrThrow()
+            vol to repo.exportRcloneConfigText()
+        }
+
+        assertTrue(exportedIni.contains("[${mounted.rcloneSectionName}]"))
+        assertTrue(exportedIni.contains("type = s3"))
+        assertTrue(exportedIni.contains("access_key_id = AKIA123"))
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("home_grid").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("home_grid")
+                .performScrollToNode(hasTestTag("storage_card_remote:${mounted.id}"))
+            composeRule.onNodeWithTag("storage_card_remote:${mounted.id}")
+                .performScrollTo()
+                .performTouchInput { longClick() }
+
+            composeRule.waitUntil(timeoutMillis = 2_000) {
+                composeRule.onAllNodesWithTag("volume_manage_sheet").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("volume_manage_sheet").assertIsDisplayed()
+
+            // Dismiss manage sheet via its close button and check export button beside close in Remotes modal
+            composeRule.onNodeWithText("Remove Mounted Volume").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("Close").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("edit_remotes_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 2_000) {
+                composeRule.onAllNodesWithTag("export_rclone_config_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            val exportBounds = composeRule.onNodeWithTag("export_rclone_config_button").getBoundsInRoot()
+            val closeBounds = composeRule.onNodeWithTag("close_remotes_sheet_button").getBoundsInRoot()
+            assertTrue(exportBounds.right <= closeBounds.left + 4.dp)
+            composeRule.onNodeWithTag("export_rclone_config_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("close_remotes_sheet_button").assertIsDisplayed()
         }
     }
 }

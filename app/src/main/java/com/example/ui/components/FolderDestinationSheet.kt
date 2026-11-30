@@ -21,11 +21,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,7 +50,10 @@ fun FolderDestinationSheet(
     storages: List<StorageVolumeInfo>,
     loadChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onConfirmDestination: (BrowserLocation.Directory) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    confirmLabel: String = title,
+    subtitle: String? = null,
+    isBusy: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var currentDir by remember { mutableStateOf<BrowserLocation.Directory?>(null) }
@@ -112,17 +117,33 @@ fun FolderDestinationSheet(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Up")
                     }
                 }
-                Text(
-                    text = activeDir?.let {
-                        when {
-                            it.safTrail.isNotEmpty() -> it.safTrail.last().second
-                            it.relativePath.isBlank() -> it.storage.name
-                            else -> it.relativePath.substringAfterLast('/')
-                        }
-                    } ?: title,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeDir?.let {
+                            when {
+                                it.safTrail.isNotEmpty() -> it.safTrail.last().second
+                                it.relativePath.isBlank() -> it.storage.name
+                                else -> it.relativePath.substringAfterLast('/')
+                            }
+                        } ?: title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (isBusy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
             LazyColumn(
@@ -222,10 +243,11 @@ fun FolderDestinationSheet(
                 Spacer(Modifier.size(2.dp))
                 Button(
                     onClick = { onConfirmDestination(dest) },
+                    enabled = !isBusy,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(title)
+                    Text(confirmLabel)
                 }
             }
         }

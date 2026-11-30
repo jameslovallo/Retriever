@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -28,14 +30,18 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
 import com.example.model.SortConfig
@@ -45,10 +51,12 @@ import com.example.model.SortConfig
 fun FileSortModalSheet(
     viewMode: FileViewMode,
     sortConfig: SortConfig,
+    showHidden: Boolean,
     canCreateFolder: Boolean,
     onSelectViewMode: (FileViewMode) -> Unit,
     onSelectSortField: (FileSortField) -> Unit,
     onToggleSortDirection: () -> Unit,
+    onToggleShowHidden: (Boolean) -> Unit,
     onCreateFolderClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -78,9 +86,24 @@ fun FileSortModalSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     SegmentedButton(
+                        selected = viewMode == FileViewMode.ICON,
+                        onClick = { onSelectViewMode(FileViewMode.ICON) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.GridView,
+                                contentDescription = "Grid view",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("view_mode_icon")
+                    ) {
+                        Text("Grid")
+                    }
+                    SegmentedButton(
                         selected = viewMode == FileViewMode.LIST,
                         onClick = { onSelectViewMode(FileViewMode.LIST) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         icon = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ViewList,
@@ -91,21 +114,6 @@ fun FileSortModalSheet(
                         modifier = Modifier.testTag("view_mode_list")
                     ) {
                         Text("List")
-                    }
-                    SegmentedButton(
-                        selected = viewMode == FileViewMode.ICON,
-                        onClick = { onSelectViewMode(FileViewMode.ICON) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.GridView,
-                                contentDescription = "Icon view",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("view_mode_icon")
-                    ) {
-                        Text("Icons")
                     }
                 }
             }
@@ -166,6 +174,40 @@ fun FileSortModalSheet(
                             contentDescription = if (sortConfig.ascending) "Ascending" else "Descending"
                         )
                     }
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onToggleShowHidden(!showHidden) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Show hidden files",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = showHidden,
+                        onCheckedChange = onToggleShowHidden,
+                        modifier = Modifier.testTag("show_hidden_toggle")
+                    )
                 }
             }
 

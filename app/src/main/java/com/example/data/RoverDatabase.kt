@@ -79,6 +79,9 @@ interface MountedRemoteDao {
         usedBytes: Long?,
         totalBytes: Long?
     )
+
+    @Query("UPDATE mounted_remotes SET encryptedConfigJson = :encryptedConfigJson WHERE id = :id")
+    fun updateEncryptedConfigSync(id: String, encryptedConfigJson: String)
 }
 
 @Dao

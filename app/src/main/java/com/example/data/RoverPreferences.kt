@@ -25,6 +25,7 @@ class RoverPreferences(private val context: Context) {
     private val keyViewMode = stringPreferencesKey("browser_view_mode")
     private val keySortField = stringPreferencesKey("browser_sort_field")
     private val keySortAscending = booleanPreferencesKey("browser_sort_ascending")
+    private val keyShowHidden = booleanPreferencesKey("browser_show_hidden")
 
     val homeShortcuts: Flow<List<ShortcutType>> = context.roverDataStore.data.map { prefs ->
         val raw = prefs[keyShortcuts]
@@ -45,7 +46,7 @@ class RoverPreferences(private val context: Context) {
 
     val viewMode: Flow<FileViewMode> = context.roverDataStore.data.map { prefs ->
         runCatching { FileViewMode.valueOf(prefs[keyViewMode] ?: "") }
-            .getOrDefault(FileViewMode.LIST)
+            .getOrDefault(FileViewMode.ICON)
     }
 
     val sortConfig: Flow<SortConfig> = context.roverDataStore.data.map { prefs ->
@@ -53,6 +54,10 @@ class RoverPreferences(private val context: Context) {
             .getOrDefault(FileSortField.NAME)
         val asc = prefs[keySortAscending] ?: true
         SortConfig(field = field, ascending = asc)
+    }
+
+    val showHidden: Flow<Boolean> = context.roverDataStore.data.map { prefs ->
+        prefs[keyShowHidden] ?: false
     }
 
     suspend fun setHomeShortcuts(shortcuts: List<ShortcutType>) {
@@ -95,6 +100,12 @@ class RoverPreferences(private val context: Context) {
         context.roverDataStore.edit { prefs ->
             prefs[keySortField] = config.field.name
             prefs[keySortAscending] = config.ascending
+        }
+    }
+
+    suspend fun setShowHidden(show: Boolean) {
+        context.roverDataStore.edit { prefs ->
+            prefs[keyShowHidden] = show
         }
     }
 

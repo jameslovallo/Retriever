@@ -96,6 +96,41 @@ class ThumbnailManager(
                 return@withContext null
             }
 
+            if (entry.storageKind == StorageKind.REMOTE) {
+                val (shouldFallbackToFullFile, directBitmap) = remoteSemaphore.withPermit {
+                    val tempThumb = File(context.cacheDir, "remote_thumb_$key.tmp")
+                    try {
+                        when (remoteRepository.prepareRemoteThumbnailSync(entry.id, tempThumb)) {
+                            true -> {
+                                val decoded = if (tempThumb.exists() && tempThumb.length() > 0L) {
+                                    decodeSampledImage(tempThumb, targetPx)
+                                } else {
+                                    null
+                                }
+                                false to decoded
+                            }
+                            false -> false to null
+                            null -> true to null
+                        }
+                    } finally {
+                        tempThumb.delete()
+                    }
+                }
+                if (directBitmap != null) {
+                    runCatching {
+                        FileOutputStream(diskFile).use { out ->
+                            directBitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                        }
+                    }
+                    val imageBitmap = directBitmap.asImageBitmap()
+                    memoryCache.put(key, imageBitmap)
+                    return@withContext imageBitmap
+                }
+                if (!shouldFallbackToFullFile) {
+                    return@withContext null
+                }
+            }
+
             val sourceFile: File? = if (entry.storageKind == StorageKind.REMOTE) {
                 remoteSemaphore.withPermit {
                     remoteRepository.prepareLocalReadFileSync(entry.id)

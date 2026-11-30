@@ -46,16 +46,16 @@ object RcloneProviderCatalog {
         RcloneProvider(
             id = "drive",
             displayName = "Google Drive",
-            subtitle = "Personal, Workspace & Shared Drives",
+            subtitle = "Full top-level My Drive & Shared Drives",
             category = ProviderCategory.CLOUD_DRIVE,
             authType = ProviderAuthType.OAUTH2,
             accentColor = Color(0xFF1A73E8),
             fields = listOf(
-                ProviderConfigField("client_id", "OAuth Client ID (Optional)", "Leave blank to use rclone default", isRequired = false),
-                ProviderConfigField("client_secret", "OAuth Client Secret (Optional)", "Optional custom secret", isSecret = true, isRequired = false),
-                ProviderConfigField("root_folder_id", "Root Folder ID (Optional)", "Mount a specific subfolder", isRequired = false)
+                ProviderConfigField("root_folder_id", "Root Folder ID (Optional)", "Leave blank for full top-level Drive", isRequired = false),
+                ProviderConfigField("client_id", "OAuth Client ID (Rclone Fallback)", "Optional custom client ID", isRequired = false),
+                ProviderConfigField("client_secret", "OAuth Client Secret (Rclone Fallback)", "Optional custom secret", isSecret = true, isRequired = false)
             ),
-            oauthNote = "Authenticates via Google OAuth2 in your browser. Repeat anytime for a second account."
+            oauthNote = "Sign in once with your Google account for full top-level Google Drive access via the Drive API."
         ),
         RcloneProvider(
             id = "dropbox",
