@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -876,16 +877,15 @@ private fun HomeNavigationContent(
                             )
                         }
                     } else {
-                        Text(
-                            text = stringResource(R.string.tab_files_label),
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable(onClick = onOpenHome)
-                                .testTag("${tagPrefix}files_header_title")
-                        )
+                        IconButton(
+                            onClick = onOpenHome,
+                            modifier = Modifier.testTag("${tagPrefix}home_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = stringResource(R.string.home_button)
+                            )
+                        }
                         IconButton(
                             onClick = { onToggleSearchActive(true) },
                             modifier = Modifier.testTag("${tagPrefix}search_button")
@@ -1343,6 +1343,9 @@ private fun SearchResultsView(
     onSelectionChanged: (Set<String>) -> Unit
 ) {
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val gridTopPadding = with(LocalDensity.current) {
+        MaterialTheme.typography.labelMedium.lineHeight.toDp()
+    }
 
     if (query.isBlank()) {
         Box(
@@ -1451,7 +1454,7 @@ private fun SearchResultsView(
             contentPadding = PaddingValues(
                 start = 6.dp,
                 end = 6.dp,
-                top = 6.dp,
+                top = gridTopPadding,
                 bottom = 92.dp + navBottomPadding
             ),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1631,7 +1634,7 @@ private fun EntryGridTile(
         FileThumbnailBox(
             entry = entry,
             thumbnailManager = thumbnailManager,
-            size = 60.dp,
+            size = 64.dp,
             cornerRadius = 10.dp,
             isSelected = isSelected,
             isActiveOrHovered = isActiveOrHovered,
@@ -1665,6 +1668,9 @@ private fun DirectoryEntriesView(
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val gridTopPadding = with(LocalDensity.current) {
+        MaterialTheme.typography.labelMedium.lineHeight.toDp()
+    }
 
     val currentEntries by rememberUpdatedState(entries)
     val currentSelectedIds by rememberUpdatedState(selectedIds)
@@ -1833,7 +1839,7 @@ private fun DirectoryEntriesView(
             contentPadding = PaddingValues(
                 start = 6.dp,
                 end = 6.dp,
-                top = 4.dp,
+                top = gridTopPadding,
                 bottom = 92.dp + navBottomPadding
             ),
             horizontalArrangement = Arrangement.spacedBy(2.dp),

@@ -13,6 +13,7 @@
 
     <!-- Navigation & Browser -->
     <string name="tab_files_label">Files</string>
+    <string name="home_button">Home</string>
     <string name="tab_remotes_label">Remotes</string>
     <string name="internal_storage_label">Internal storage</string>
     <string name="categories_label">Favorites</string>

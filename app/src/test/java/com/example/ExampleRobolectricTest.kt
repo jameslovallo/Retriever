@@ -633,6 +633,8 @@ class ExampleRobolectricTest {
                         composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_home_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
                 composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_storage_card_internal").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
@@ -653,6 +655,8 @@ class ExampleRobolectricTest {
                 // Toggle favorite to close the sheet naturally and trigger global search from sidebar
                 composeRule.onNodeWithTag("action_favorite").performScrollTo().performClick()
                 composeRule.waitForIdle()
+                composeRule.onNodeWithTag("drawer_home_button").performClick()
+                composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_search_button").performClick()
                 composeRule.waitUntil(timeoutMillis = 2_000) {
                     composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
@@ -983,6 +987,9 @@ class ExampleRobolectricTest {
                     val thumbnailBounds = composeRule
                         .onNodeWithTag("grid_thumbnail_${folder.name}", useUnmergedTree = true)
                         .getBoundsInRoot()
+                    val gridBounds = composeRule
+                        .onNodeWithTag("file_grid_view")
+                        .getBoundsInRoot()
                     val iconBounds = composeRule
                         .onNodeWithContentDescription(folder.name, useUnmergedTree = true)
                         .getBoundsInRoot()
@@ -990,8 +997,9 @@ class ExampleRobolectricTest {
                         .onNodeWithTag("grid_entry_label_${folder.name}", useUnmergedTree = true)
                         .getBoundsInRoot()
                     assertTrue(
-                        thumbnailBounds.right - thumbnailBounds.left <= 62.dp
+                        thumbnailBounds.right - thumbnailBounds.left <= 66.dp
                     )
+                    assertTrue(thumbnailBounds.top - gridBounds.top >= 16.dp)
                     assertTrue(iconBounds.right - iconBounds.left <= 44.dp)
                     assertTrue(
                         labelBounds.top - thumbnailBounds.bottom >= 16.dp
