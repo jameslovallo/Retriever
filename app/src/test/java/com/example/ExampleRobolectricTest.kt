@@ -1545,10 +1545,35 @@ class ExampleRobolectricTest {
             drawerTitle.performClick()
             composeRule.waitUntil(timeoutMillis = 3_000) {
                 composeRule.onAllNodesWithTag("files_home_view").fetchSemanticsNodes().isNotEmpty() &&
-                    drawerTitle.getBoundsInRoot().right <= 0.dp
+                    composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes().let { nodes ->
+                        nodes.isEmpty() || nodes.first().boundsInRoot.right <= 0f
+                    }
             }
             composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
-            assertTrue(drawerTitle.getBoundsInRoot().right <= 0.dp)
+            val remainingDrawerTitles = composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes()
+            assertTrue(remainingDrawerTitles.isEmpty() || remainingDrawerTitles.first().boundsInRoot.right <= 0f)
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w900dp-h400dp-land")
+    fun phoneLandscapeHomeDoesNotShowModalSidebar() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("files_home_view").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
+            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
+
+            scenario.recreate()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
+            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
         }
     }
 

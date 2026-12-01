@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,7 +89,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -176,7 +176,7 @@ private sealed interface SearchDisplayItem {
 }
 
 internal fun shouldUsePersistentSidebar(maxWidth: Dp, maxHeight: Dp): Boolean =
-    maxWidth > maxHeight && maxWidth >= 840.dp && maxHeight >= 500.dp
+    maxWidth > maxHeight && maxWidth >= 840.dp && maxHeight >= 520.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -221,9 +221,11 @@ fun FilesBrowserScreen(
     modifier: Modifier = Modifier,
     isPersistentSidebar: Boolean
 ) {
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     val isHome = state.location is BrowserLocation.Home
+    val drawerState = remember(isPersistentSidebar, isHome, state.isSearchActive) {
+        DrawerState(initialValue = DrawerValue.Closed)
+    }
+    val scope = rememberCoroutineScope()
 
     var showSortSheet by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -580,6 +582,8 @@ fun FilesBrowserScreen(
                         .fillMaxHeight()
                 )
             }
+        } else if (isHome || state.isSearchActive) {
+            browserScaffold(Modifier.fillMaxSize())
         } else {
             ModalNavigationDrawer(
                 drawerState = drawerState,
