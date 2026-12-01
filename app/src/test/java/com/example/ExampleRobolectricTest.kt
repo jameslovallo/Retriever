@@ -659,7 +659,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w960dp-h600dp-land")
+    @Config(sdk = [29], qualifiers = "w1024dp-h600dp-land")
     fun persistentSidebarOpensInternalStorageByDefaultAndSupportsTreeBreadcrumbsAndSearch() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -725,21 +725,31 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w600dp-h960dp-port")
-    fun modalDrawerUsedOnSmallTabletPortrait() {
+    @Config(sdk = [29], qualifiers = "w900dp-h400dp-land")
+    fun landscapeFileViewKeepsModalDrawerClosedAndClosesAfterRecreation() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
             Manifest.permission.READ_EXTERNAL_STORAGE,
             Manifest.permission.WRITE_EXTERNAL_STORAGE
         )
 
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("storage_card_internal").performClick()
             composeRule.waitUntil(timeoutMillis = 3_000) {
                 composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
+            val drawerHomeButton = composeRule.onNodeWithTag("drawer_home_button")
+            val closedBounds = drawerHomeButton.getBoundsInRoot()
+            assertTrue(closedBounds.right <= 0.dp)
+
+            composeRule.onNodeWithTag("drawer_menu_button").performClick()
+            drawerHomeButton.assertIsDisplayed()
+            val openBounds = drawerHomeButton.getBoundsInRoot()
+            scenario.recreate()
+            composeRule.waitForIdle()
+            assertTrue(drawerHomeButton.getBoundsInRoot().right < openBounds.left)
         }
     }
 

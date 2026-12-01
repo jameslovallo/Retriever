@@ -235,9 +235,8 @@ fun FilesBrowserScreen(
     var transferTargets by remember { mutableStateOf<Pair<List<BrowserEntry>, Boolean>?>(null) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isTabletHeight = maxHeight >= 460.dp
-        val computedPersistent = isTabletHeight &&
-            (maxWidth >= 780.dp || (maxWidth > maxHeight && maxWidth >= 680.dp))
+        val computedPersistent = minOf(maxWidth, maxHeight) >= 540.dp &&
+            maxWidth >= 1024.dp
         val isPersistentSidebar = isPersistentSidebarOverride ?: computedPersistent
 
         LaunchedEffect(isPersistentSidebar) {
@@ -246,8 +245,8 @@ fun FilesBrowserScreen(
             }
         }
 
-        LaunchedEffect(isHome, isPersistentSidebar) {
-            if ((isHome || isPersistentSidebar) && drawerState.isOpen) {
+        LaunchedEffect(isHome, isPersistentSidebar, maxWidth, maxHeight) {
+            if (drawerState.isOpen) {
                 drawerState.close()
             }
         }

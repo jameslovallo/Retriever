@@ -289,9 +289,8 @@ fun RoverHomeScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isTabletSize = minOf(maxWidth, maxHeight) >= 540.dp
-        val isPersistentSidebar = isTabletSize &&
-            (maxWidth >= 800.dp || (maxWidth > maxHeight && maxWidth >= 720.dp))
+        val isPersistentSidebar = minOf(maxWidth, maxHeight) >= 540.dp &&
+            maxWidth >= 1024.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
