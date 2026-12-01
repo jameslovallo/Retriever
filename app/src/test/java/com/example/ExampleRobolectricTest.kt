@@ -679,7 +679,6 @@ class ExampleRobolectricTest {
                         composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
-                composeRule.onNodeWithTag("drawer_home_button").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_storage_card_internal").performScrollTo().assertIsDisplayed()
@@ -701,7 +700,7 @@ class ExampleRobolectricTest {
                 // Toggle favorite to close the sheet naturally and trigger global search from sidebar
                 composeRule.onNodeWithTag("action_favorite").performScrollTo().performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithTag("drawer_home_button").performClick()
+                composeRule.onNodeWithTag("drawer_files_header_title").performClick()
                 composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_search_button").performClick()
                 composeRule.waitUntil(timeoutMillis = 2_000) {
@@ -742,16 +741,16 @@ class ExampleRobolectricTest {
                 composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
-            val drawerHomeButton = composeRule.onNodeWithTag("drawer_home_button")
-            val closedBounds = drawerHomeButton.getBoundsInRoot()
+            val drawerHeader = composeRule.onNodeWithTag("drawer_files_header_title")
+            val closedBounds = drawerHeader.getBoundsInRoot()
             assertTrue(closedBounds.right <= 0.dp)
 
             composeRule.onNodeWithTag("drawer_menu_button").performClick()
-            drawerHomeButton.assertIsDisplayed()
-            val openBounds = drawerHomeButton.getBoundsInRoot()
+            drawerHeader.assertIsDisplayed()
+            val openBounds = drawerHeader.getBoundsInRoot()
             scenario.recreate()
             composeRule.waitForIdle()
-            assertTrue(drawerHomeButton.getBoundsInRoot().right < openBounds.left)
+            assertTrue(drawerHeader.getBoundsInRoot().right < openBounds.left)
         }
     }
 

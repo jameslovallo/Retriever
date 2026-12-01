@@ -861,7 +861,7 @@ private fun HomeNavigationContent(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .heightIn(min = 64.dp)
-                        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -885,35 +885,25 @@ private fun HomeNavigationContent(
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.weight(1f)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenHome)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("${tagPrefix}files_header_title")
                         ) {
-                            IconButton(
-                                onClick = onOpenHome,
-                                modifier = Modifier.testTag("${tagPrefix}home_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Home,
-                                    contentDescription = stringResource(R.string.home_button)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable(onClick = onOpenHome)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                                    .testTag("${tagPrefix}files_header_title"),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.tab_files_label),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = stringResource(R.string.home_button)
+                            )
+                            Text(
+                                text = stringResource(R.string.tab_files_label),
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         IconButton(
                             onClick = { onToggleSearchActive(true) },
