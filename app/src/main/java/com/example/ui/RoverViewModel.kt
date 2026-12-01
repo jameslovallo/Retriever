@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
@@ -9,6 +10,7 @@ import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.RoverApplication
+import com.example.share.ShareToPickerActivity
 import com.example.data.RcloneConfigImportResult
 import com.example.data.RemoteRepository
 import com.example.data.RoverPreferences
@@ -39,6 +41,7 @@ import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
 import com.example.viewer.FileViewerRepository
 import com.example.viewer.FileViewerState
+import com.example.viewer.ViewerFormatDetector
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +147,7 @@ data class RoverUiState(
     val authFlow: AuthFlowState = AuthFlowState(),
     val managingVolume: MountedRemote? = null,
     val viewer: FileViewerState? = null,
+    val pendingApkEntry: BrowserEntry? = null,
     val statusMessage: String? = null,
     val browser: FileBrowserState = FileBrowserState()
 )
@@ -162,6 +166,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _authFlow = MutableStateFlow(AuthFlowState())
     private val _managingVolumeId = MutableStateFlow<String?>(null)
     private val _viewerState = MutableStateFlow<FileViewerState?>(null)
+    private val _pendingApkEntry = MutableStateFlow<BrowserEntry?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
     private val _googleDriveSaf = MutableStateFlow(SafDriveBridge.detectGoogleDriveSaf(application))
 
@@ -262,12 +267,14 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<RoverUiState> = combine(
         remotesUiFlow,
         _authFlow,
-        combine(_managingVolumeId, _viewerState) { mId, viewer -> mId to viewer },
+        combine(_managingVolumeId, _viewerState, _pendingApkEntry) { mId, viewer, apk ->
+            Triple(mId, viewer, apk)
+        },
         _statusMessage,
         browserUiFlow
-    ) { remCore, auth, manageAndViewer, msg, browser ->
+    ) { remCore, auth, manageViewerApk, msg, browser ->
         val (providersList, remotes, runtime) = remCore
-        val (managingId, viewer) = manageAndViewer
+        val (managingId, viewer, apkEntry) = manageViewerApk
         RoverUiState(
             providers = providersList,
             mountedRemotes = remotes,
@@ -276,6 +283,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             authFlow = auth,
             managingVolume = remotes.firstOrNull { it.id == managingId },
             viewer = viewer,
+            pendingApkEntry = apkEntry,
             statusMessage = msg,
             browser = browser
         )
@@ -953,15 +961,25 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSingleFile(entry: BrowserEntry, onIntentReady: (Intent) -> Unit) {
+        val resolvedMime = if (ViewerFormatDetector.isApkEntry(entry)) {
+            "application/vnd.android.package-archive"
+        } else {
+            entry.mimeType.ifBlank { "*/*" }
+        }
+        val excludedSelf = arrayOf(ComponentName(getApplication(), ShareToPickerActivity::class.java))
+
         viewModelScope.launch {
             if (entry.storageKind == StorageKind.SAF_TREE && !entry.treeUri.isNullOrBlank()) {
                 val treeUri = Uri.parse(entry.treeUri)
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.path)
                 val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(docUri, entry.mimeType.ifBlank { "*/*" })
+                    setDataAndType(docUri, resolvedMime)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                onIntentReady(Intent.createChooser(viewIntent, null))
+                val chooser = Intent.createChooser(viewIntent, null).apply {
+                    putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, excludedSelf)
+                }
+                onIntentReady(chooser)
                 return@launch
             }
             _isFileBusy.value = true
@@ -971,10 +989,13 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { uris ->
                     val uri = uris.firstOrNull() ?: return@fold
                     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, entry.mimeType.ifBlank { "*/*" })
+                        setDataAndType(uri, resolvedMime)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    onIntentReady(Intent.createChooser(viewIntent, null))
+                    val chooser = Intent.createChooser(viewIntent, null).apply {
+                        putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, excludedSelf)
+                    }
+                    onIntentReady(chooser)
                 },
                 onFailure = { _statusMessage.value = it.message ?: "Unable to open file" }
             )
@@ -989,7 +1010,20 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         ).filter { it.isDirectory }
     }
 
-    fun openFileViewer(entry: BrowserEntry) {
+    fun handleTappedFile(entry: BrowserEntry) {
+        if (entry.isDirectory) return
+        if (ViewerFormatDetector.isApkEntry(entry)) {
+            _pendingApkEntry.value = entry
+        } else {
+            openFileViewer(entry)
+        }
+    }
+
+    fun dismissApkPrompt() {
+        _pendingApkEntry.value = null
+    }
+
+    fun openFileViewer(entry: BrowserEntry, forceArchiveInspect: Boolean = false) {
         if (entry.isDirectory) return
         val pool = if (_isGlobalSearchActive.value) {
             _searchGroups.value.flatMap { it.entries }
@@ -998,14 +1032,18 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         }.filter { !it.isDirectory }
         val items = if (pool.any { it.id == entry.id }) pool else listOf(entry)
         val idx = items.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
-        _viewerState.value = FileViewerState(items = items, currentIndex = idx)
+        _viewerState.value = FileViewerState(
+            items = items,
+            currentIndex = idx,
+            forceArchiveInspect = forceArchiveInspect
+        )
     }
 
     fun navigateViewer(delta: Int) {
         _viewerState.update { cur ->
             cur ?: return@update null
             val nextIdx = (cur.currentIndex + delta).coerceIn(0, (cur.items.size - 1).coerceAtLeast(0))
-            cur.copy(currentIndex = nextIdx)
+            cur.copy(currentIndex = nextIdx, forceArchiveInspect = false)
         }
     }
 

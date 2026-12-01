@@ -678,7 +678,7 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_home_button").assertIsDisplayed()
-                composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
+                composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_storage_card_internal").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
@@ -1494,6 +1494,216 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("viewer_close_button").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("file_viewer_dialog").assertDoesNotExist()
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w960dp-h600dp-land")
+    fun tabletLandscapeShowsPersistentSidebarByDefault() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+            composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
+            composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w600dp-h960dp-port")
+    fun tappingFilesTitleInModalSidebarReturnsHomeAndClosesDrawer() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("storage_card_internal").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("drawer_menu_button").performClick()
+            val drawerTitle = composeRule.onNodeWithTag("drawer_files_header_title")
+            drawerTitle.assertIsDisplayed()
+
+            drawerTitle.performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("files_home_view").fetchSemanticsNodes().isNotEmpty() &&
+                    drawerTitle.getBoundsInRoot().right <= 0.dp
+            }
+            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
+            assertTrue(drawerTitle.getBoundsInRoot().right <= 0.dp)
+        }
+    }
+
+    @Test
+    fun googleDriveApiClientResolvesShortcutDirectoriesAndNavigatesInside() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val baseUrl = "http://127.0.0.1:${server.localPort}/drive/v3"
+        val uploadBase = "http://127.0.0.1:${server.localPort}/upload/drive/v3"
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        val serverThread = Thread {
+            while (running.get()) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                runCatching {
+                    sock.use { s ->
+                        val input = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val requestLine = input.readLine() ?: return@use
+                        while (true) {
+                            val h = input.readLine() ?: break
+                            if (h.isEmpty()) break
+                        }
+                        val decodedReq = runCatching { java.net.URLDecoder.decode(requestLine, "UTF-8") }.getOrDefault(requestLine)
+                        val json = when {
+                            decodedReq.contains("'root' in parents") -> {
+                                """{"files":[{"id":"shortcut_1","name":"Team Shared","mimeType":"application/vnd.google-apps.shortcut","modifiedTime":"2026-12-01T07:00:00.000Z","shortcutDetails":{"targetId":"shared_dir_99","targetMimeType":"application/vnd.google-apps.folder"}}]}"""
+                            }
+                            decodedReq.contains("'shared_dir_99' in parents") -> {
+                                """{"files":[{"id":"shared_file_1","name":"roadmap.txt","mimeType":"text/plain","size":"7","modifiedTime":"2026-12-01T07:05:00.000Z"}]}"""
+                            }
+                            else -> """{"files":[]}"""
+                        }
+                        val bytes = json.toByteArray()
+                        val out = s.getOutputStream()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(bytes)
+                        out.flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        try {
+            val client = com.example.drive.GoogleDriveApiClient(
+                context = app,
+                driveApiBaseUrl = baseUrl,
+                uploadApiBaseUrl = uploadBase,
+                tokenRefresher = { _, _ -> "tok" }
+            )
+            val cfg = mapOf(
+                "auth_mode" to com.example.drive.GoogleDriveApiClient.AUTH_MODE_GOOGLE_IDENTITY,
+                "access_token" to "tok"
+            )
+            val rootItems = requireNotNull(client.listDirectorySync("drv_sc", cfg, ""))
+            assertEquals(1, rootItems.size)
+            assertEquals("Team Shared", rootItems[0].name)
+            assertTrue(rootItems[0].isDirectory)
+            assertEquals(android.provider.DocumentsContract.Document.MIME_TYPE_DIR, rootItems[0].mimeType)
+
+            val sharedChildren = requireNotNull(client.listDirectorySync("drv_sc", cfg, "Team Shared"))
+            assertEquals(1, sharedChildren.size)
+            assertEquals("roadmap.txt", sharedChildren[0].name)
+            assertFalse(sharedChildren[0].isDirectory)
+        } finally {
+            running.set(false)
+            runCatching { server.close() }
+            serverThread.join(1000)
+        }
+    }
+
+    @Test
+    fun rcloneEngineUsesMaxDepthListingAndDrainsLargeStderrWithoutDeadlock() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val args = com.example.rclone.RcloneEngine.buildLsJsonArgs("box_123:Docs")
+        assertTrue("--max-depth" in args)
+        assertTrue("1" in args)
+        assertFalse("--fast-list" in args)
+
+        val engine = com.example.rclone.RcloneEngine(app)
+        val largeStderr = ByteArray(160 * 1024) { 'E'.code.toByte() }
+        val stdoutData = """[{"Name":"BoxDoc.pdf","Size":42,"IsDir":false}]""".toByteArray()
+        val fakeProcess = object : Process() {
+            private val outStream = java.io.ByteArrayInputStream(stdoutData)
+            private val errStream = java.io.ByteArrayInputStream(largeStderr)
+            private val inStream = java.io.ByteArrayOutputStream()
+            override fun getOutputStream() = inStream
+            override fun getInputStream() = outStream
+            override fun getErrorStream() = errStream
+            override fun waitFor(): Int = 0
+            override fun waitFor(timeout: Long, unit: java.util.concurrent.TimeUnit?): Boolean = true
+            override fun exitValue(): Int = 0
+            override fun destroy() {}
+        }
+
+        val output = engine.awaitProcessOutput(fakeProcess, timeoutSeconds = 5L)
+        assertEquals(0, output.exitCode)
+        assertTrue(output.stdout.contains("BoxDoc.pdf"))
+        assertTrue(output.stderrTail.isNotEmpty())
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun tappingApkOpensCompliantChoiceDialogAndCanInspectArchive() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        // Verify REQUEST_INSTALL_PACKAGES is not declared (Play Creator Program compliant)
+        val manifestPerms = app.packageManager.getPackageInfo(
+            app.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS
+        ).requestedPermissions?.toList().orEmpty()
+        assertFalse(Manifest.permission.REQUEST_INSTALL_PACKAGES in manifestPerms)
+
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val folder = File(internalRoot, "RoverApkSuite_${System.currentTimeMillis()}").apply { mkdirs() }
+        val apkFile = File(folder, "sample-release.apk")
+        java.util.zip.ZipOutputStream(apkFile.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+            zos.write("manifest-bytes".toByteArray())
+            zos.closeEntry()
+        }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view")
+                    .performScrollToNode(androidx.compose.ui.test.hasText(folder.name))
+                composeRule.onNodeWithText(folder.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    runCatching {
+                        composeRule.onNodeWithText("sample-release.apk").assertExists()
+                        true
+                    }.getOrDefault(false)
+                }
+                composeRule.onNodeWithText("sample-release.apk").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("apk_action_dialog").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("apk_install_open_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("apk_inspect_archive_button").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("viewer_archive_surface").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("viewer_archive_surface").assertIsDisplayed()
+                composeRule.onNodeWithText("AndroidManifest.xml").assertIsDisplayed()
             }
         } finally {
             folder.deleteRecursively()

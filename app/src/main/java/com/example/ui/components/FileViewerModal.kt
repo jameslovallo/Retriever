@@ -139,8 +139,12 @@ fun FileViewerDialog(
     onDismiss: () -> Unit
 ) {
     val currentEntry = state.currentEntry ?: return
-    val contentKind = remember(currentEntry.id, currentEntry.mimeType, currentEntry.extension) {
-        ViewerFormatDetector.classify(currentEntry)
+    val contentKind = remember(currentEntry.id, currentEntry.mimeType, currentEntry.extension, state.forceArchiveInspect) {
+        if (state.forceArchiveInspect && ViewerFormatDetector.isApkEntry(currentEntry)) {
+            ViewerContentKind.ARCHIVE
+        } else {
+            ViewerFormatDetector.classify(currentEntry)
+        }
     }
     val isDarkTheater = contentKind == ViewerContentKind.IMAGE || contentKind == ViewerContentKind.VIDEO
 

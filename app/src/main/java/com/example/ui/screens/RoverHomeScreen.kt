@@ -29,10 +29,12 @@ import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +45,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -153,6 +156,8 @@ fun RoverHomeScreen(
     onDeleteVolume: (MountedRemote) -> Unit,
     onNavigateViewer: (Int) -> Unit = {},
     onDismissViewer: () -> Unit = {},
+    onInspectApkArchive: (BrowserEntry) -> Unit = {},
+    onDismissApkPrompt: () -> Unit = {},
     onBuildExportRcloneConfig: suspend () -> String = { "" },
     onImportRcloneConfig: suspend (String) -> Result<RcloneConfigImportResult>,
     onShowMessage: (String) -> Unit = {},
@@ -528,6 +533,66 @@ fun RoverHomeScreen(
             onExtractArchive = onExtractArchive,
             onShowMessage = onShowMessage,
             onDismiss = onDismissViewer
+        )
+    }
+
+    uiState.pendingApkEntry?.let { apkEntry ->
+        AlertDialog(
+            onDismissRequest = onDismissApkPrompt,
+            modifier = Modifier.testTag("apk_action_dialog"),
+            title = {
+                Text(
+                    text = apkEntry.name,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Choose how to open this Android package. \"Install / Open\" opens it in an external system handler, or you can inspect its archive contents.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            onDismissApkPrompt()
+                            onOpenSingleFile(apkEntry) { intent ->
+                                runCatching { context.startActivity(intent) }
+                                    .onFailure {
+                                        onShowMessage("No external app available to open this APK")
+                                    }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("apk_install_open_button")
+                    ) {
+                        Text("Install / Open")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onDismissApkPrompt()
+                            onInspectApkArchive(apkEntry)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("apk_inspect_archive_button")
+                    ) {
+                        Text("Inspect archive")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onDismissApkPrompt,
+                    modifier = Modifier.testTag("apk_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }

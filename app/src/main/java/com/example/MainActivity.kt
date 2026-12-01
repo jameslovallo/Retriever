@@ -153,7 +153,7 @@ class MainActivity : ComponentActivity() {
                             onOpenCategory = viewModel::openCategory,
                             onOpenPinnedFavorite = { fav ->
                                 viewModel.openPinnedFavorite(fav) { singleFile ->
-                                    viewModel.openFileViewer(singleFile)
+                                    viewModel.handleTappedFile(singleFile)
                                 }
                             },
                             onOpenStorage = viewModel::openStorage,
@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
                             onOpenBreadcrumbDirectory = viewModel::openBreadcrumbDirectory,
                             onOpenEntry = { entry ->
                                 viewModel.openEntry(entry) { singleFile ->
-                                    viewModel.openFileViewer(singleFile)
+                                    viewModel.handleTappedFile(singleFile)
                                 }
                             },
                             onNavigateUp = viewModel::navigateUp,
@@ -224,6 +224,10 @@ class MainActivity : ComponentActivity() {
                             onDeleteVolume = viewModel::unmountAndDelete,
                             onNavigateViewer = viewModel::navigateViewer,
                             onDismissViewer = viewModel::closeViewer,
+                            onInspectApkArchive = { apk ->
+                                viewModel.openFileViewer(apk, forceArchiveInspect = true)
+                            },
+                            onDismissApkPrompt = viewModel::dismissApkPrompt,
                             onBuildExportRcloneConfig = viewModel::exportRcloneConfig,
                             onImportRcloneConfig = viewModel::importRcloneConfig,
                             onShowMessage = viewModel::showStatusMessage,

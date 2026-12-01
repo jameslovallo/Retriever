@@ -36,12 +36,14 @@ class GoogleDriveApiClient(
 ) {
     private val tokenCache = ConcurrentHashMap<String, String>()
     private val pathToIdCache = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+    private val shortcutOwnIdCache = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val mimeTypeCache = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val thumbnailLinkCache = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
 
     fun clearCachesForRemote(remoteId: String) {
         tokenCache.remove(remoteId)
         pathToIdCache.remove(remoteId)
+        shortcutOwnIdCache.remove(remoteId)
         mimeTypeCache.remove(remoteId)
         thumbnailLinkCache.remove(remoteId)
     }
@@ -83,6 +85,7 @@ class GoogleDriveApiClient(
         val parentId = resolvePathToId(remoteId, config, cleanRel) ?: return null
 
         val idMap = pathToIdCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
+        val shortcutMap = shortcutOwnIdCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
         val mimeMap = mimeTypeCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
         val thumbMap = thumbnailLinkCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
         idMap[cleanRel] = parentId
@@ -90,7 +93,7 @@ class GoogleDriveApiClient(
         val allItems = mutableListOf<RemoteFileItem>()
         var pageToken: String? = null
         val query = "'$parentId' in parents and trashed = false"
-        val fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink)"
+        val fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink,shortcutDetails(targetId,targetMimeType))"
 
         do {
             val baseUrl = "${driveApiBaseUrl.trimEnd('/')}/files" +
@@ -125,11 +128,22 @@ class GoogleDriveApiClient(
                 if (fileId.isEmpty() || name.isEmpty()) continue
 
                 val rawMime = obj.optString("mimeType").trim()
-                val isDir = rawMime == FOLDER_MIME_TYPE
+                val shortcutObj = obj.optJSONObject("shortcutDetails")
+                val isShortcut = rawMime == SHORTCUT_MIME_TYPE
+                val targetId = shortcutObj?.optString("targetId")?.trim().orEmpty()
+                val targetMime = shortcutObj?.optString("targetMimeType")?.trim().orEmpty()
+                val effectiveId = if (isShortcut && targetId.isNotEmpty()) targetId else fileId
+                val effectiveMime = if (isShortcut && targetMime.isNotEmpty()) targetMime else rawMime
+                val isDir = effectiveMime == FOLDER_MIME_TYPE
                 val childRel = if (cleanRel.isEmpty()) name else "$cleanRel/$name"
 
-                idMap[childRel] = fileId
-                if (rawMime.isNotBlank()) mimeMap[childRel] = rawMime
+                idMap[childRel] = effectiveId
+                if (isShortcut) {
+                    shortcutMap[childRel] = fileId
+                } else {
+                    shortcutMap.remove(childRel)
+                }
+                if (effectiveMime.isNotBlank()) mimeMap[childRel] = effectiveMime
                 val thumbLink = obj.optString("thumbnailLink").trim()
                 if (thumbLink.isNotBlank()) thumbMap[childRel] = thumbLink
 
@@ -142,7 +156,7 @@ class GoogleDriveApiClient(
                 val displayMime = if (isDir) {
                     DocumentsContract.Document.MIME_TYPE_DIR
                 } else {
-                    mapDisplayMime(rawMime, name)
+                    mapDisplayMime(effectiveMime, name)
                 }
 
                 allItems.add(
@@ -174,7 +188,7 @@ class GoogleDriveApiClient(
         if (cleanQuery.isEmpty()) return emptyList()
         val escaped = cleanQuery.replace("\\", "\\\\").replace("'", "\\'")
         val q = "name contains '$escaped' and trashed = false"
-        val fields = "files(id,name,mimeType,size,modifiedTime,thumbnailLink,parents)"
+        val fields = "files(id,name,mimeType,size,modifiedTime,thumbnailLink,parents,shortcutDetails(targetId,targetMimeType))"
         val url = "${driveApiBaseUrl.trimEnd('/')}/files" +
             "?q=${encode(q)}" +
             "&fields=${encode(fields)}" +
@@ -194,6 +208,7 @@ class GoogleDriveApiClient(
         } ?: return emptyList()
 
         val idMap = pathToIdCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
+        val shortcutMap = shortcutOwnIdCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
         val mimeMap = mimeTypeCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
         val thumbMap = thumbnailLinkCache.computeIfAbsent(remoteId) { ConcurrentHashMap() }
         val idToPath = idMap.entries.associate { (k, v) -> v to k }
@@ -207,23 +222,34 @@ class GoogleDriveApiClient(
             val name = obj.optString("name").trim()
             if (fileId.isEmpty() || name.isEmpty()) continue
             val rawMime = obj.optString("mimeType").trim()
-            val isDir = rawMime == FOLDER_MIME_TYPE
+            val shortcutObj = obj.optJSONObject("shortcutDetails")
+            val isShortcut = rawMime == SHORTCUT_MIME_TYPE
+            val targetId = shortcutObj?.optString("targetId")?.trim().orEmpty()
+            val targetMime = shortcutObj?.optString("targetMimeType")?.trim().orEmpty()
+            val effectiveId = if (isShortcut && targetId.isNotEmpty()) targetId else fileId
+            val effectiveMime = if (isShortcut && targetMime.isNotEmpty()) targetMime else rawMime
+            val isDir = effectiveMime == FOLDER_MIME_TYPE
 
             val parentId = obj.optJSONArray("parents")?.optString(0)?.trim().orEmpty()
             val knownParentPath = idToPath[parentId]
             val relPath = when {
                 !knownParentPath.isNullOrBlank() -> "$knownParentPath/$name"
-                else -> idToPath[fileId] ?: name
+                else -> idToPath[effectiveId] ?: idToPath[fileId] ?: name
             }
 
-            idMap[relPath] = fileId
-            if (rawMime.isNotBlank()) mimeMap[relPath] = rawMime
+            idMap[relPath] = effectiveId
+            if (isShortcut) {
+                shortcutMap[relPath] = fileId
+            } else {
+                shortcutMap.remove(relPath)
+            }
+            if (effectiveMime.isNotBlank()) mimeMap[relPath] = effectiveMime
             val thumbLink = obj.optString("thumbnailLink").trim()
             if (thumbLink.isNotBlank()) thumbMap[relPath] = thumbLink
 
             val size = if (isDir) 0L else obj.optString("size").toLongOrNull() ?: obj.optLong("size", 0L).coerceAtLeast(0L)
             val modMs = parseIso8601(obj.optString("modifiedTime"))
-            val displayMime = if (isDir) DocumentsContract.Document.MIME_TYPE_DIR else mapDisplayMime(rawMime, name)
+            val displayMime = if (isDir) DocumentsContract.Document.MIME_TYPE_DIR else mapDisplayMime(effectiveMime, name)
 
             results.add(
                 RemoteFileItem(
@@ -412,7 +438,9 @@ class GoogleDriveApiClient(
         if (oldClean.isEmpty() || newClean.isEmpty()) return false
         if (oldClean == newClean) return true
 
-        val fileId = resolvePathToId(remoteId, config, oldClean) ?: return false
+        val resolvedId = resolvePathToId(remoteId, config, oldClean) ?: return false
+        val shortcutOwnId = shortcutOwnIdCache[remoteId]?.get(oldClean)
+        val fileId = shortcutOwnId ?: resolvedId
         val oldParentRel = oldClean.substringBeforeLast('/', "")
         val newParentRel = newClean.substringBeforeLast('/', "")
         val newName = newClean.substringAfterLast('/')
@@ -485,7 +513,8 @@ class GoogleDriveApiClient(
     ): Boolean {
         val cleanRel = relativePath.trim('/')
         if (cleanRel.isEmpty()) return false
-        val fileId = resolvePathToId(remoteId, config, cleanRel) ?: return false
+        val resolvedId = resolvePathToId(remoteId, config, cleanRel) ?: return false
+        val fileId = shortcutOwnIdCache[remoteId]?.get(cleanRel) ?: resolvedId
 
         val url = "${driveApiBaseUrl.trimEnd('/')}/files/$fileId?supportsAllDrives=true"
         val trashBody = JSONObject().apply { put("trashed", true) }.toString()
@@ -580,7 +609,7 @@ class GoogleDriveApiClient(
         val query = "'$parentId' in parents and name = '$escaped' and trashed = false"
         val url = "${driveApiBaseUrl.trimEnd('/')}/files" +
             "?q=${encode(query)}" +
-            "&fields=${encode("files(id,mimeType)")}" +
+            "&fields=${encode("files(id,mimeType,shortcutDetails(targetId,targetMimeType))")}" +
             "&pageSize=5&supportsAllDrives=true&includeItemsFromAllDrives=true"
 
         return executeAuthorized(remoteId, config) { token ->
@@ -594,7 +623,15 @@ class GoogleDriveApiClient(
             val rootObj = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull() ?: return@use null
             val first = rootObj.optJSONArray("files")?.optJSONObject(0) ?: return@use null
             val id = first.optString("id").trim()
-            if (id.isEmpty()) null else id to first.optString("mimeType").trim()
+            if (id.isEmpty()) return@use null
+            val rawMime = first.optString("mimeType").trim()
+            val shortcutObj = first.optJSONObject("shortcutDetails")
+            val isShortcut = rawMime == SHORTCUT_MIME_TYPE
+            val targetId = shortcutObj?.optString("targetId")?.trim().orEmpty()
+            val targetMime = shortcutObj?.optString("targetMimeType")?.trim().orEmpty()
+            val effectiveId = if (isShortcut && targetId.isNotEmpty()) targetId else id
+            val effectiveMime = if (isShortcut && targetMime.isNotEmpty()) targetMime else rawMime
+            effectiveId to effectiveMime
         }
     }
 
@@ -664,6 +701,7 @@ class GoogleDriveApiClient(
         rootFileId: String
     ) {
         val idMap = pathToIdCache[remoteId] ?: return
+        val shortcutMap = shortcutOwnIdCache[remoteId]
         val mimeMap = mimeTypeCache[remoteId]
         val thumbMap = thumbnailLinkCache[remoteId]
 
@@ -675,17 +713,21 @@ class GoogleDriveApiClient(
                 "$newPrefix/${oldKey.removePrefix("$oldPrefix/")}"
             }
             idMap.remove(oldKey)?.let { idMap[newKey] = it }
+            shortcutMap?.remove(oldKey)?.let { shortcutMap[newKey] = it }
             mimeMap?.remove(oldKey)?.let { mimeMap[newKey] = it }
             thumbMap?.remove(oldKey)?.let { thumbMap[newKey] = it }
         }
-        idMap[newPrefix] = rootFileId
+        if (shortcutMap?.containsKey(newPrefix) != true) {
+            idMap[newPrefix] = rootFileId
+        }
     }
 
     private fun removeCachedSubtree(remoteId: String, prefix: String) {
         val idMap = pathToIdCache[remoteId]
+        val shortcutMap = shortcutOwnIdCache[remoteId]
         val mimeMap = mimeTypeCache[remoteId]
         val thumbMap = thumbnailLinkCache[remoteId]
-        listOfNotNull(idMap, mimeMap, thumbMap).forEach { map ->
+        listOfNotNull(idMap, shortcutMap, mimeMap, thumbMap).forEach { map ->
             map.keys.filter { it == prefix || it.startsWith("$prefix/") }.forEach { map.remove(it) }
         }
     }
@@ -694,6 +736,7 @@ class GoogleDriveApiClient(
         const val DEFAULT_DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
         const val DEFAULT_UPLOAD_API_BASE = "https://www.googleapis.com/upload/drive/v3"
         const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+        const val SHORTCUT_MIME_TYPE = "application/vnd.google-apps.shortcut"
         const val AUTH_MODE_GOOGLE_IDENTITY = "google_identity"
 
         fun isGoogleIdentityDrive(providerId: String, config: Map<String, String>): Boolean {

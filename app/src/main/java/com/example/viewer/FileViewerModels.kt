@@ -43,7 +43,8 @@ data class ArchivePreviewContent(
 
 data class FileViewerState(
     val items: List<BrowserEntry> = emptyList(),
-    val currentIndex: Int = 0
+    val currentIndex: Int = 0,
+    val forceArchiveInspect: Boolean = false
 ) {
     val currentEntry: BrowserEntry?
         get() = items.getOrNull(currentIndex)
@@ -71,8 +72,17 @@ object ViewerFormatDetector {
         "rs", "go", "rb", "php", "svg", "env", "gitignore", "proguard"
     )
 
-    private val ZIP_EXTS = setOf("zip", "cbz", "jar", "apk")
+    private val ZIP_EXTS = setOf("zip", "cbz", "jar")
     private val TAR_EXTS = setOf("tar", "tgz", "tar.gz")
+
+    fun isApkEntry(entry: BrowserEntry): Boolean {
+        if (entry.isDirectory) return false
+        val ext = entry.extension.lowercase(Locale.US)
+        val mime = entry.mimeType.lowercase(Locale.US)
+        return ext == "apk" ||
+            entry.name.lowercase(Locale.US).endsWith(".apk") ||
+            mime == "application/vnd.android.package-archive"
+    }
 
     fun classify(entry: BrowserEntry): ViewerContentKind {
         val ext = entry.extension.lowercase(Locale.US)
