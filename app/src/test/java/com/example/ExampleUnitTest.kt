@@ -19,7 +19,9 @@ class ExampleUnitTest {
   @Test
   fun persistentSidebarRequiresALargeLandscapeWindow() {
     assertTrue(shouldUsePersistentSidebar(1024.dp, 600.dp))
-    assertFalse(shouldUsePersistentSidebar(1024.dp, 599.dp))
+    assertTrue(shouldUsePersistentSidebar(960.dp, 600.dp))
+    assertTrue(shouldUsePersistentSidebar(840.dp, 520.dp))
+    assertFalse(shouldUsePersistentSidebar(840.dp, 499.dp))
     assertFalse(shouldUsePersistentSidebar(1200.dp, 1600.dp))
     assertFalse(shouldUsePersistentSidebar(900.dp, 400.dp))
   }

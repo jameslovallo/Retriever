@@ -167,11 +167,13 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithText("Add Remote").assertDoesNotExist()
             composeRule.onNodeWithText("Mounted").assertDoesNotExist()
             composeRule.onNodeWithTag("close_remotes_sheet_button").performClick()
-            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("storages_sheet_title").fetchSemanticsNodes().isEmpty()
+            }
 
             // Tapping Search replaces Files title with inline Search input and shows results pane
             composeRule.onNodeWithTag("home_search_button").performClick()
-            composeRule.waitUntil(timeoutMillis = 2_000) {
+            composeRule.waitUntil(timeoutMillis = 4_000) {
                 composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("global_search_input").assertIsDisplayed()

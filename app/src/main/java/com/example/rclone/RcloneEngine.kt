@@ -792,8 +792,11 @@ class RcloneEngine(private val context: Context) {
             val line = rawLine.trim()
             if (line.startsWith("[") && line.endsWith("]")) {
                 sectionName = line.substring(1, line.lastIndex)
-            } else if (sectionName != null && line.substringBefore("=").trim() == "token" && "=" in line) {
-                tokens[sectionName!!] = line.substringAfter("=").trim()
+            } else {
+                val activeSection = sectionName
+                if (activeSection != null && line.substringBefore("=").trim() == "token" && "=" in line) {
+                    tokens[activeSection] = line.substringAfter("=").trim()
+                }
             }
         }
         return tokens

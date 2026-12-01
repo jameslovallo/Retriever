@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -100,16 +98,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -179,7 +176,7 @@ private sealed interface SearchDisplayItem {
 }
 
 internal fun shouldUsePersistentSidebar(maxWidth: Dp, maxHeight: Dp): Boolean =
-    maxWidth > maxHeight && maxWidth >= 1024.dp && maxHeight >= 600.dp
+    maxWidth > maxHeight && maxWidth >= 840.dp && maxHeight >= 500.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -246,7 +243,11 @@ fun FilesBrowserScreen(
         }
 
         LaunchedEffect(isHome, isPersistentSidebar, maxWidth, maxHeight) {
-            if (drawerState.isOpen) {
+            drawerState.snapTo(DrawerValue.Closed)
+            withFrameNanos { }
+            if (drawerState.currentValue != DrawerValue.Closed ||
+                drawerState.targetValue != DrawerValue.Closed
+            ) {
                 drawerState.snapTo(DrawerValue.Closed)
             }
         }
@@ -582,7 +583,7 @@ fun FilesBrowserScreen(
         } else {
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                gesturesEnabled = !isHome || state.isSearchActive,
+                gesturesEnabled = drawerState.isOpen || drawerState.isAnimationRunning,
                 modifier = Modifier.fillMaxSize(),
                 drawerContent = {
                     ModalDrawerSheet(
@@ -615,14 +616,12 @@ fun FilesBrowserScreen(
                                 onOpenStorage(storage)
                             },
                             onOpenHome = {
-                                scope.launch { drawerState.close() }
                                 onOpenHome()
+                                scope.launch { runCatching { drawerState.close() } }
                             },
                             onStorageLongPress = { storage ->
-                                scope.launch {
-                                    drawerState.close()
-                                    onStorageLongPress(storage)
-                                }
+                                onStorageLongPress(storage)
+                                scope.launch { runCatching { drawerState.close() } }
                             },
                             onBreadcrumbClick = { storage, rel, trail ->
                                 scope.launch { drawerState.close() }
@@ -880,14 +879,37 @@ private fun HomeNavigationContent(
                             )
                         }
                     } else {
-                        IconButton(
-                            onClick = onOpenHome,
-                            modifier = Modifier.testTag("${tagPrefix}home_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Home,
-                                contentDescription = stringResource(R.string.home_button)
-                            )
+                            IconButton(
+                                onClick = onOpenHome,
+                                modifier = Modifier.testTag("${tagPrefix}home_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Home,
+                                    contentDescription = stringResource(R.string.home_button)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(onClick = onOpenHome)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("${tagPrefix}files_header_title"),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.tab_files_label),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { onToggleSearchActive(true) },
@@ -1214,131 +1236,66 @@ private fun SidebarBreadcrumbTreeView(
     onNodeLongPress: (BreadcrumbTreeNode) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    val lineColor = MaterialTheme.colorScheme.outlineVariant
-    val activeDotColor = MaterialTheme.colorScheme.primary
-    val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+    val activeContainer = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, top = 2.dp, bottom = 4.dp)
-            .testTag("${tagPrefix}breadcrumb_tree")
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 6.dp)
+            .testTag("${tagPrefix}breadcrumb_tree"),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         nodes.forEachIndexed { depth, node ->
             val isLast = depth == nodes.lastIndex
-            val indentLevel = depth.coerceAtMost(4)
-            val railWidth = (22 + indentLevel * 12).dp
+            val indentStart = (depth.coerceAtMost(4) * 14).dp
+            val pillShape = RoundedCornerShape(14.dp)
 
-            Row(
+            Surface(
+                color = if (isLast) activeContainer else Color.Transparent,
+                shape = pillShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(start = indentStart)
+                    .heightIn(min = 48.dp)
+                    .clip(pillShape)
+                    .combinedClickable(
+                        onClick = { onNodeClick(node) },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onNodeLongPress(node)
+                        }
+                    )
+                    .testTag("${tagPrefix}tree_node_$depth")
             ) {
-                Canvas(
+                Row(
                     modifier = Modifier
-                        .width(railWidth)
-                        .fillMaxHeight()
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val strokePx = 1.75.dp.toPx()
-                    val stepPx = 12.dp.toPx()
-                    val centerY = size.height / 2f
-                    val branchStartX = 8.dp.toPx() + indentLevel * stepPx
-                    val branchEndX = size.width - 3.dp.toPx()
-
-                    for (level in 0 until indentLevel) {
-                        val vx = 8.dp.toPx() + level * stepPx
-                        drawLine(
-                            color = lineColor.copy(alpha = 0.5f),
-                            start = Offset(vx, 0f),
-                            end = Offset(vx, size.height),
-                            strokeWidth = strokePx,
-                            cap = StrokeCap.Round
-                        )
-                    }
-
-                    val curveRadius = 8.dp.toPx().coerceAtMost((centerY).coerceAtLeast(2f))
-                    val path = Path().apply {
-                        moveTo(branchStartX, 0f)
-                        lineTo(branchStartX, (centerY - curveRadius).coerceAtLeast(0f))
-                        quadraticTo(
-                            branchStartX,
-                            centerY,
-                            (branchStartX + curveRadius).coerceAtMost(branchEndX),
-                            centerY
-                        )
-                        lineTo(branchEndX, centerY)
-                    }
-                    drawPath(
-                        path = path,
-                        color = lineColor,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    Icon(
+                        imageVector = if (isLast) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = if (isLast) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
                     )
-
-                    if (!isLast) {
-                        drawLine(
-                            color = lineColor.copy(alpha = 0.7f),
-                            start = Offset(branchStartX, centerY - curveRadius),
-                            end = Offset(branchStartX, size.height),
-                            strokeWidth = strokePx,
-                            cap = StrokeCap.Round
-                        )
-                    }
-
-                    drawCircle(
-                        color = if (isLast) activeDotColor else lineColor,
-                        radius = if (isLast) 3.2.dp.toPx() else 2.2.dp.toPx(),
-                        center = Offset(branchEndX, centerY)
+                    Text(
+                        text = node.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isLast) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                val pillShape = RoundedCornerShape(14.dp)
-                Surface(
-                    color = if (isLast) secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
-                    shape = pillShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 2.dp)
-                        .clip(pillShape)
-                        .combinedClickable(
-                            onClick = { onNodeClick(node) },
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onNodeLongPress(node)
-                            }
-                        )
-                        .testTag("${tagPrefix}tree_node_$depth")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isLast) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
-                            contentDescription = null,
-                            tint = if (isLast) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = node.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isLast) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
         }
