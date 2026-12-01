@@ -150,8 +150,6 @@ fun FileThumbnailBox(
         val effectiveSize = size ?: maxWidth.coerceAtLeast(48.dp)
         val containerCornerRadius = effectiveSize * (1f / 3f)
         val shape = RoundedCornerShape(containerCornerRadius)
-        val thumbnailInset = (effectiveSize * 0.06f).coerceIn(2.dp, 4.dp)
-        val thumbnailCornerRadius = (containerCornerRadius - thumbnailInset).coerceAtLeast(0.dp)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -177,8 +175,7 @@ fun FileThumbnailBox(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(thumbnailInset)
-                        .clip(RoundedCornerShape(thumbnailCornerRadius))
+                        .clip(shape)
                 )
                 if (entry.mimeType.startsWith("video/")) {
                     Surface(

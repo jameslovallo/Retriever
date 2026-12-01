@@ -247,7 +247,7 @@ fun FilesBrowserScreen(
 
         LaunchedEffect(isHome, isPersistentSidebar, maxWidth, maxHeight) {
             if (drawerState.isOpen) {
-                drawerState.close()
+                drawerState.snapTo(DrawerValue.Closed)
             }
         }
 
