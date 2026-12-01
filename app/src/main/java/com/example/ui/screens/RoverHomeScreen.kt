@@ -289,8 +289,7 @@ fun RoverHomeScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isPersistentSidebar = minOf(maxWidth, maxHeight) >= 540.dp &&
-            maxWidth >= 1024.dp
+        val isPersistentSidebar = shouldUsePersistentSidebar(maxWidth, maxHeight)
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -349,7 +348,7 @@ fun RoverHomeScreen(
                 onToggleSearchActive = onToggleGlobalSearchActive,
                 onSearchQueryChange = onGlobalSearchQueryChange,
                 onEnsureDefaultSplitStorage = onEnsureDefaultSplitStorage,
-                isPersistentSidebarOverride = isPersistentSidebar,
+                isPersistentSidebar = isPersistentSidebar,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)

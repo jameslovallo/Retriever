@@ -121,6 +121,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.files.ThumbnailManager
@@ -177,6 +178,9 @@ private sealed interface SearchDisplayItem {
     }
 }
 
+internal fun shouldUsePersistentSidebar(maxWidth: Dp, maxHeight: Dp): Boolean =
+    maxWidth > maxHeight && maxWidth >= 1024.dp && maxHeight >= 600.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilesBrowserScreen(
@@ -218,7 +222,7 @@ fun FilesBrowserScreen(
     onSearchQueryChange: (String) -> Unit,
     onEnsureDefaultSplitStorage: () -> Unit,
     modifier: Modifier = Modifier,
-    isPersistentSidebarOverride: Boolean? = null
+    isPersistentSidebar: Boolean
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -235,10 +239,6 @@ fun FilesBrowserScreen(
     var transferTargets by remember { mutableStateOf<Pair<List<BrowserEntry>, Boolean>?>(null) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val computedPersistent = minOf(maxWidth, maxHeight) >= 540.dp &&
-            maxWidth >= 1024.dp
-        val isPersistentSidebar = isPersistentSidebarOverride ?: computedPersistent
-
         LaunchedEffect(isPersistentSidebar) {
             if (isPersistentSidebar) {
                 onEnsureDefaultSplitStorage()
