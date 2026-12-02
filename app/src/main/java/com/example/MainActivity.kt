@@ -193,6 +193,8 @@ class MainActivity : ComponentActivity() {
                             onUpdateDrawerWindowLayout = viewModel::updateDrawerWindowLayout,
                             onOpenModalDrawer = viewModel::openModalDrawer,
                             onCloseModalDrawer = viewModel::closeModalDrawer,
+                            onDragNavigate = viewModel::navigateForFileDrag,
+                            onDropEntries = viewModel::dropDraggedEntries,
                             onBrowseRemoteVolume = viewModel::openRemoteVolume,
                             onRequestLinkGoogleDriveSaf = { authority ->
                                 safTreeLauncher.launch(com.example.files.SafDriveBridge.initialPickerUri(authority))

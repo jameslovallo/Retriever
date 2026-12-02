@@ -8,8 +8,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
@@ -95,6 +97,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -104,6 +107,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -114,6 +118,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -146,6 +154,10 @@ import com.example.model.StorageVolumeInfo
 import com.example.ui.FileBrowserState
 import com.example.ui.computeNavigationDrawerState
 import com.example.ui.components.BatchRenameSheet
+import com.example.ui.components.DragCancelDropZone
+import com.example.ui.components.DraggedGhostsOverlay
+import com.example.ui.components.FileDragDropController
+import com.example.ui.components.FileDragDropTarget
 import com.example.ui.components.FileSortModalSheet
 import com.example.ui.components.FileThumbnailBox
 import com.example.ui.components.FolderDestinationSheet
@@ -153,9 +165,14 @@ import com.example.ui.components.ProviderIcon
 import com.example.ui.components.SelectionActionsSheet
 import com.example.ui.components.ShortcutCustomizeSheet
 import com.example.ui.components.StorageIcon
+import com.example.ui.components.animateGhostCoalesce
+import com.example.ui.components.calculateEdgeAutoScrollDeltaPx
+import com.example.ui.components.canDropEntriesIntoDirectory
 import com.example.ui.components.computeStorageUsageFraction
 import com.example.ui.components.formatStorageCompactGb
 import com.example.ui.components.formatStorageUsageLine
+import com.example.ui.components.resolveDirectoryForFolderEntry
+import com.example.ui.components.resolveDirectoryForPinnedFavorite
 import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
 import kotlinx.coroutines.delay
@@ -230,8 +247,12 @@ fun FilesBrowserScreen(
     onSearchQueryChange: (String) -> Unit,
     onOpenModalDrawer: () -> Unit,
     onCloseModalDrawer: () -> Unit,
+    onDragNavigate: (BrowserLocation) -> Unit = {},
+    onDropEntries: (List<BrowserEntry>, BrowserLocation.Directory) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val drawerState = state.drawerState
     val isHome = state.location is BrowserLocation.Home
     val isAtPinnedInternalRoot = drawerState.isDrawerPinnedNextToFiles &&
@@ -250,7 +271,254 @@ fun FilesBrowserScreen(
     var compressTargets by remember { mutableStateOf<List<BrowserEntry>?>(null) }
     var transferTargets by remember { mutableStateOf<Pair<List<BrowserEntry>, Boolean>?>(null) }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val dragController = remember { FileDragDropController() }
+    var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+    var topBarBottomInRootPx by remember { mutableFloatStateOf(0f) }
+    var isFilePaneAutoScrolling by remember { mutableStateOf(false) }
+    var isSidebarAutoScrolling by remember { mutableStateOf(false) }
+
+    val latestState by rememberUpdatedState(state)
+    val latestEntries by rememberUpdatedState(state.entries)
+    val latestDrawerState by rememberUpdatedState(drawerState)
+    val latestOnOpenModalDrawer by rememberUpdatedState(onOpenModalDrawer)
+    val latestOnCloseModalDrawer by rememberUpdatedState(onCloseModalDrawer)
+    val latestOnDragNavigate by rememberUpdatedState(onDragNavigate)
+    val latestOnDropEntries by rememberUpdatedState(onDropEntries)
+
+    LaunchedEffect(dragController.isDragging) {
+        if (dragController.isDragging) {
+            animateGhostCoalesce(dragController.coalesceProgress)
+        } else {
+            dragController.coalesceProgress.snapTo(0f)
+        }
+    }
+
+    LaunchedEffect(dragController.isDragging, drawerState.isModalDrawerOpen, state.location, state.entries) {
+        if (dragController.isDragging) {
+            dragController.updatePointer(
+                rootPos = dragController.pointerRootPos,
+                isModalDrawerOpen = drawerState.isModalDrawerOpen,
+                isPinnedDrawer = drawerState.isDrawerPinnedNextToFiles
+            )
+        }
+    }
+
+    val leftEdgeThresholdPx = with(density) { 40.dp.toPx() }
+    val isPointerAtLeftEdge = dragController.isDragging &&
+        !drawerState.isDrawerPinnedNextToFiles &&
+        !drawerState.isModalDrawerOpen &&
+        dragController.hoveredTarget !is FileDragDropTarget.CancelZone &&
+        dragController.pointerRootPos.x <= (rootOriginInWindow.x + leftEdgeThresholdPx) &&
+        dragController.pointerRootPos.y > topBarBottomInRootPx
+
+    LaunchedEffect(isPointerAtLeftEdge) {
+        if (isPointerAtLeftEdge) {
+            delay(150L)
+            latestOnOpenModalDrawer()
+        }
+    }
+
+    val hoveredTargetKey = dragController.hoveredTarget?.key
+    val isAnyAutoScrolling = isFilePaneAutoScrolling || isSidebarAutoScrolling
+    LaunchedEffect(dragController.isDragging, hoveredTargetKey, isAnyAutoScrolling, state.location) {
+        dragController.springLoadProgress = 0f
+        if (!dragController.isDragging || isAnyAutoScrolling) return@LaunchedEffect
+        val target = dragController.hoveredTarget ?: return@LaunchedEffect
+        when (target) {
+            is FileDragDropTarget.SidebarStorage -> {
+                if (target.storage.kind == StorageKind.SAF_TREE && !target.storage.isLinkedSaf) {
+                    return@LaunchedEffect
+                }
+                val durationMs = 420L
+                val steps = 14
+                for (step in 1..steps) {
+                    delay(durationMs / steps)
+                    dragController.springLoadProgress = step.toFloat() / steps
+                }
+                dragController.springLoadProgress = 0f
+                latestOnDragNavigate(target.destination)
+            }
+            is FileDragDropTarget.SidebarFavoriteFolder -> {
+                val durationMs = 420L
+                val steps = 14
+                for (step in 1..steps) {
+                    delay(durationMs / steps)
+                    dragController.springLoadProgress = step.toFloat() / steps
+                }
+                dragController.springLoadProgress = 0f
+                latestOnDragNavigate(target.destination)
+            }
+            is FileDragDropTarget.SidebarBreadcrumb -> {
+                val durationMs = 420L
+                val steps = 14
+                for (step in 1..steps) {
+                    delay(durationMs / steps)
+                    dragController.springLoadProgress = step.toFloat() / steps
+                }
+                dragController.springLoadProgress = 0f
+                latestOnDragNavigate(target.destination)
+            }
+            is FileDragDropTarget.EntryFolder -> {
+                val durationMs = 680L
+                val steps = 17
+                for (step in 1..steps) {
+                    delay(durationMs / steps)
+                    dragController.springLoadProgress = step.toFloat() / steps
+                }
+                dragController.springLoadProgress = 0f
+                latestOnDragNavigate(target.destination)
+            }
+            else -> Unit
+        }
+    }
+
+    val rootDragGestureModifier = Modifier
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                rootCoordinates = coords
+                rootOriginInWindow = coords.positionInRoot()
+            }
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val curState = latestState
+                val curDrawer = latestDrawerState
+                if (curState.selectedIds.isEmpty() ||
+                    curState.location is BrowserLocation.Home ||
+                    curState.isSearchActive ||
+                    (!curDrawer.isDrawerPinnedNextToFiles && curDrawer.isModalDrawerOpen)
+                ) {
+                    return@awaitEachGesture
+                }
+
+                val downRoot = rootCoordinates?.localToRoot(down.position) ?: down.position
+                val hitEntryId = dragController.findHitEntryIdAtRoot(downRoot, latestEntries)
+                if (hitEntryId == null || hitEntryId !in curState.selectedIds) {
+                    return@awaitEachGesture
+                }
+
+                var startPointerLocal = down.position
+                val dragOutcome = withTimeoutOrNull(220L) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                        if (!change.pressed) return@withTimeoutOrNull false
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                            startPointerLocal = change.position
+                            change.consume()
+                            return@withTimeoutOrNull true
+                        }
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    false
+                }
+
+                val shouldStartDrag = dragOutcome != false
+                if (!shouldStartDrag) {
+                    return@awaitEachGesture
+                }
+
+                val selectedToDrag = latestState.selectedEntries.ifEmpty {
+                    latestEntries.filter { it.id in latestState.selectedIds }
+                }
+                if (selectedToDrag.isEmpty()) {
+                    return@awaitEachGesture
+                }
+
+                val startRoot = rootCoordinates?.localToRoot(startPointerLocal) ?: startPointerLocal
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                dragController.beginDrag(
+                    entries = selectedToDrag,
+                    origin = latestState.location,
+                    startRootPos = startRoot
+                )
+                dragController.updatePointer(
+                    rootPos = startRoot,
+                    isModalDrawerOpen = latestDrawerState.isModalDrawerOpen,
+                    isPinnedDrawer = latestDrawerState.isDrawerPinnedNextToFiles
+                )
+
+                var cancelledBySystem = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null) {
+                            cancelledBySystem = true
+                            break
+                        }
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        change.consume()
+                        val rootPos = rootCoordinates?.localToRoot(change.position) ?: change.position
+                        dragController.updatePointer(
+                            rootPos = rootPos,
+                            isModalDrawerOpen = latestDrawerState.isModalDrawerOpen,
+                            isPinnedDrawer = latestDrawerState.isDrawerPinnedNextToFiles
+                        )
+                    }
+                } finally {
+                    val hovered = dragController.hoveredTarget
+                    val origin = dragController.originLocation
+                    val dragged = dragController.draggedEntries
+                    val curLoc = latestState.location
+                    val wasModalOpen = latestDrawerState.isModalDrawerOpen
+                    dragController.endDrag()
+
+                    if (cancelledBySystem) {
+                        if (origin != null && origin != curLoc) {
+                            latestOnDragNavigate(origin)
+                        } else if (wasModalOpen) {
+                            latestOnCloseModalDrawer()
+                        }
+                    } else {
+                        when (hovered) {
+                            is FileDragDropTarget.CancelZone -> {
+                                if (origin != null) {
+                                    latestOnDragNavigate(origin)
+                                } else {
+                                    latestOnCloseModalDrawer()
+                                }
+                            }
+                            is FileDragDropTarget.EntryFolder -> {
+                                latestOnDropEntries(dragged, hovered.destination)
+                            }
+                            is FileDragDropTarget.SidebarStorage -> {
+                                latestOnCloseModalDrawer()
+                                latestOnDropEntries(dragged, hovered.destination)
+                            }
+                            is FileDragDropTarget.SidebarFavoriteFolder -> {
+                                latestOnCloseModalDrawer()
+                                latestOnDropEntries(dragged, hovered.destination)
+                            }
+                            is FileDragDropTarget.SidebarBreadcrumb -> {
+                                latestOnCloseModalDrawer()
+                                latestOnDropEntries(dragged, hovered.destination)
+                            }
+                            null -> {
+                                if (wasModalOpen) {
+                                    latestOnCloseModalDrawer()
+                                } else {
+                                    val curDir = curLoc as? BrowserLocation.Directory
+                                    val originDir = origin as? BrowserLocation.Directory
+                                    if (curDir != null && curDir != originDir &&
+                                        canDropEntriesIntoDirectory(dragged, curDir)
+                                    ) {
+                                        latestOnDropEntries(dragged, curDir)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize().then(rootDragGestureModifier)) {
         BackHandler(
             enabled = (!drawerState.isDrawerPinnedNextToFiles && drawerState.isModalDrawerOpen) ||
                 state.selectedIds.isNotEmpty() ||
@@ -292,7 +560,9 @@ fun FilesBrowserScreen(
                             }
                         },
                         title = {
-                            if (!drawerState.isDrawerPinnedNextToFiles && state.isSearchActive) {
+                            if (dragController.isDragging) {
+                                Box(Modifier.fillMaxWidth())
+                            } else if (!drawerState.isDrawerPinnedNextToFiles && state.isSearchActive) {
                                 InlineSearchInput(
                                     query = state.searchQuery,
                                     onQueryChange = onSearchQueryChange,
@@ -318,7 +588,9 @@ fun FilesBrowserScreen(
                             }
                         },
                         actions = {
-                            if (state.selectedIds.isNotEmpty()) {
+                            if (dragController.isDragging) {
+                                // Cancel drop zone overlay occupies the top bar during file drag
+                            } else if (state.selectedIds.isNotEmpty()) {
                                 IconButton(
                                     onClick = onClearSelection,
                                     modifier = Modifier.testTag("clear_selection_button")
@@ -380,12 +652,19 @@ fun FilesBrowserScreen(
                                     )
                                 }
                             }
+                        },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                topBarBottomInRootPx = coords.boundsInRoot().bottom
+                            }
                         }
                     )
                 },
                 floatingActionButton = {
                     AnimatedVisibility(
-                        visible = state.selectedIds.isNotEmpty() && (!isHome || state.isSearchActive),
+                        visible = !dragController.isDragging &&
+                            state.selectedIds.isNotEmpty() &&
+                            (!isHome || state.isSearchActive),
                         enter = scaleIn() + fadeIn(),
                         exit = scaleOut() + fadeOut()
                     ) {
@@ -467,6 +746,10 @@ fun FilesBrowserScreen(
                                 onToggleSearchActive = onToggleSearchActive,
                                 onSearchQueryChange = onSearchQueryChange,
                                 tagPrefix = "",
+                                dragController = dragController,
+                                isDrawerContainer = false,
+                                topBarBottomInRootPx = topBarBottomInRootPx,
+                                onSidebarAutoScrollingChange = {},
                                 modifier = Modifier.testTag("files_home_view")
                             )
                         }
@@ -517,9 +800,16 @@ fun FilesBrowserScreen(
                                     } else {
                                         DirectoryEntriesView(
                                             entries = state.entries,
+                                            storages = state.storages,
+                                            currentLocation = state.location,
                                             viewMode = state.viewMode,
                                             selectedIds = state.selectedIds,
                                             thumbnailManager = thumbnailManager,
+                                            dragController = dragController,
+                                            isModalDrawerOpen = drawerState.isModalDrawerOpen,
+                                            isPinnedDrawer = drawerState.isDrawerPinnedNextToFiles,
+                                            topReservedPx = topBarBottomInRootPx,
+                                            onAutoScrollingChange = { isFilePaneAutoScrolling = it },
                                             onEntryTap = { entry ->
                                                 if (state.selectedIds.isNotEmpty()) {
                                                     onToggleSelection(entry.id)
@@ -538,103 +828,15 @@ fun FilesBrowserScreen(
             }
         }
 
-        if (drawerState.isDrawerPinnedNextToFiles) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                PermanentDrawerSheet(
-                    drawerContainerColor = MaterialTheme.colorScheme.surface,
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                    modifier = Modifier
-                        .width(296.dp)
-                        .fillMaxHeight()
-                        .testTag("home_slide_drawer")
-                ) {
-                    HomeNavigationContent(
-                        shortcuts = state.shortcuts,
-                        pinnedFavorites = state.pinnedFavorites,
-                        storages = state.storages,
-                        currentLocation = state.location,
-                        isSearchActive = state.isSearchActive,
-                        searchQuery = state.searchQuery,
-                        favoritesColumns = 1,
-                        showHeader = true,
-                        showBreadcrumbs = !state.isSearchActive,
-                        onShortcutClick = onOpenCategory,
-                        onPinnedFavoriteClick = onOpenPinnedFavorite,
-                        onStorageClick = onOpenStorage,
-                        onOpenHome = onOpenHome,
-                        onStorageLongPress = onStorageLongPress,
-                        onBreadcrumbClick = onOpenBreadcrumbDirectory,
-                        onBreadcrumbLongPress = { breadcrumbActionTarget = it },
-                        onCustomizeFavoritesClick = { showCustomizeSheet = true },
-                        onEditRemotesClick = onOpenRemotesClick,
-                        onToggleSearchActive = onToggleSearchActive,
-                        onSearchQueryChange = onSearchQueryChange,
-                        tagPrefix = "drawer_"
-                    )
-                }
-                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                browserScaffold(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                )
-            }
-        } else if (isHome || state.isSearchActive) {
-            browserScaffold(Modifier.fillMaxSize())
-        } else {
-            Box(modifier = Modifier.fillMaxSize()) {
-                browserScaffold(Modifier.fillMaxSize())
-
-                AnimatedVisibility(
-                    visible = drawerState.isModalDrawerOpen,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(DrawerDefaults.scrimColor)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onCloseModalDrawer
-                            )
-                            .semantics {
-                                contentDescription = "Close navigation menu"
-                            }
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = drawerState.isModalDrawerOpen,
-                    enter = slideInHorizontally(initialOffsetX = { -it }),
-                    exit = slideOutHorizontally(targetOffsetX = { -it })
-                ) {
-                    var dragOffsetX by remember { mutableFloatStateOf(0f) }
-                    LaunchedEffect(drawerState.isModalDrawerOpen) {
-                        if (!drawerState.isModalDrawerOpen) {
-                            dragOffsetX = 0f
-                        }
-                    }
-                    ModalDrawerSheet(
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (drawerState.isDrawerPinnedNextToFiles) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    PermanentDrawerSheet(
                         drawerContainerColor = MaterialTheme.colorScheme.surface,
                         windowInsets = WindowInsets(0, 0, 0, 0),
                         modifier = Modifier
-                            .width(304.dp)
+                            .width(296.dp)
                             .fillMaxHeight()
-                            .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
-                            .draggable(
-                                orientation = Orientation.Horizontal,
-                                state = rememberDraggableState { delta ->
-                                    dragOffsetX = (dragOffsetX + delta).coerceAtMost(0f)
-                                },
-                                onDragStopped = { velocity ->
-                                    if (dragOffsetX < -120f || velocity < -600f) {
-                                        onCloseModalDrawer()
-                                    }
-                                    dragOffsetX = 0f
-                                }
-                            )
                             .testTag("home_slide_drawer")
                     ) {
                         HomeNavigationContent(
@@ -642,52 +844,188 @@ fun FilesBrowserScreen(
                             pinnedFavorites = state.pinnedFavorites,
                             storages = state.storages,
                             currentLocation = state.location,
-                            isSearchActive = false,
+                            isSearchActive = state.isSearchActive,
                             searchQuery = state.searchQuery,
                             favoritesColumns = 1,
                             showHeader = true,
                             showBreadcrumbs = !state.isSearchActive,
-                            onShortcutClick = { shortcut ->
-                                onCloseModalDrawer()
-                                onOpenCategory(shortcut)
-                            },
-                            onPinnedFavoriteClick = { fav ->
-                                onCloseModalDrawer()
-                                onOpenPinnedFavorite(fav)
-                            },
-                            onStorageClick = { storage ->
-                                onCloseModalDrawer()
-                                onOpenStorage(storage)
-                            },
-                            onOpenHome = {
-                                onCloseModalDrawer()
-                                onOpenHome()
-                            },
-                            onStorageLongPress = { storage ->
-                                onCloseModalDrawer()
-                                onStorageLongPress(storage)
-                            },
-                            onBreadcrumbClick = { storage, rel, trail ->
-                                onCloseModalDrawer()
-                                onOpenBreadcrumbDirectory(storage, rel, trail)
-                            },
-                            onBreadcrumbLongPress = { entry ->
-                                breadcrumbActionTarget = entry
-                            },
+                            onShortcutClick = onOpenCategory,
+                            onPinnedFavoriteClick = onOpenPinnedFavorite,
+                            onStorageClick = onOpenStorage,
+                            onOpenHome = onOpenHome,
+                            onStorageLongPress = onStorageLongPress,
+                            onBreadcrumbClick = onOpenBreadcrumbDirectory,
+                            onBreadcrumbLongPress = { breadcrumbActionTarget = it },
                             onCustomizeFavoritesClick = { showCustomizeSheet = true },
-                            onEditRemotesClick = {
-                                onCloseModalDrawer()
-                                onOpenRemotesClick()
-                            },
-                            onToggleSearchActive = { active ->
-                                onCloseModalDrawer()
-                                onToggleSearchActive(active)
-                            },
+                            onEditRemotesClick = onOpenRemotesClick,
+                            onToggleSearchActive = onToggleSearchActive,
                             onSearchQueryChange = onSearchQueryChange,
-                            tagPrefix = "drawer_"
+                            tagPrefix = "drawer_",
+                            dragController = dragController,
+                            isDrawerContainer = true,
+                            topBarBottomInRootPx = topBarBottomInRootPx,
+                            onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it }
                         )
                     }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    browserScaffold(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
                 }
+            } else if (isHome || state.isSearchActive) {
+                browserScaffold(Modifier.fillMaxSize())
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    browserScaffold(Modifier.fillMaxSize())
+
+                    AnimatedVisibility(
+                        visible = drawerState.isModalDrawerOpen,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(DrawerDefaults.scrimColor)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onCloseModalDrawer
+                                )
+                                .semantics {
+                                    contentDescription = "Close navigation menu"
+                                }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = drawerState.isModalDrawerOpen,
+                        enter = slideInHorizontally(initialOffsetX = { -it }),
+                        exit = slideOutHorizontally(targetOffsetX = { -it })
+                    ) {
+                        var dragOffsetX by remember { mutableFloatStateOf(0f) }
+                        LaunchedEffect(drawerState.isModalDrawerOpen) {
+                            if (!drawerState.isModalDrawerOpen) {
+                                dragOffsetX = 0f
+                            }
+                        }
+                        ModalDrawerSheet(
+                            drawerContainerColor = MaterialTheme.colorScheme.surface,
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            modifier = Modifier
+                                .width(304.dp)
+                                .fillMaxHeight()
+                                .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
+                                .draggable(
+                                    orientation = Orientation.Horizontal,
+                                    state = rememberDraggableState { delta ->
+                                        dragOffsetX = (dragOffsetX + delta).coerceAtMost(0f)
+                                    },
+                                    onDragStopped = { velocity ->
+                                        if (dragOffsetX < -120f || velocity < -600f) {
+                                            onCloseModalDrawer()
+                                        }
+                                        dragOffsetX = 0f
+                                    }
+                                )
+                                .testTag("home_slide_drawer")
+                        ) {
+                            HomeNavigationContent(
+                                shortcuts = state.shortcuts,
+                                pinnedFavorites = state.pinnedFavorites,
+                                storages = state.storages,
+                                currentLocation = state.location,
+                                isSearchActive = false,
+                                searchQuery = state.searchQuery,
+                                favoritesColumns = 1,
+                                showHeader = true,
+                                showBreadcrumbs = !state.isSearchActive,
+                                onShortcutClick = { shortcut ->
+                                    onCloseModalDrawer()
+                                    onOpenCategory(shortcut)
+                                },
+                                onPinnedFavoriteClick = { fav ->
+                                    onCloseModalDrawer()
+                                    onOpenPinnedFavorite(fav)
+                                },
+                                onStorageClick = { storage ->
+                                    onCloseModalDrawer()
+                                    onOpenStorage(storage)
+                                },
+                                onOpenHome = {
+                                    onCloseModalDrawer()
+                                    onOpenHome()
+                                },
+                                onStorageLongPress = { storage ->
+                                    onCloseModalDrawer()
+                                    onStorageLongPress(storage)
+                                },
+                                onBreadcrumbClick = { storage, rel, trail ->
+                                    onCloseModalDrawer()
+                                    onOpenBreadcrumbDirectory(storage, rel, trail)
+                                },
+                                onBreadcrumbLongPress = { entry ->
+                                    breadcrumbActionTarget = entry
+                                },
+                                onCustomizeFavoritesClick = { showCustomizeSheet = true },
+                                onEditRemotesClick = {
+                                    onCloseModalDrawer()
+                                    onOpenRemotesClick()
+                                },
+                                onToggleSearchActive = { active ->
+                                    onCloseModalDrawer()
+                                    onToggleSearchActive(active)
+                                },
+                                onSearchQueryChange = onSearchQueryChange,
+                                tagPrefix = "drawer_",
+                                dragController = dragController,
+                                isDrawerContainer = true,
+                                topBarBottomInRootPx = topBarBottomInRootPx,
+                                onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (dragController.isDragging) {
+                DisposableEffect(Unit) {
+                    onDispose {
+                        dragController.unregisterDropTarget(FileDragDropTarget.CancelZone.key)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(start = if (drawerState.isDrawerPinnedNextToFiles) 296.dp else 0.dp)
+                        .statusBarsPadding()
+                        .heightIn(min = 64.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    DragCancelDropZone(
+                        isHovered = dragController.hoveredTarget is FileDragDropTarget.CancelZone,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                dragController.registerDropTarget(
+                                    FileDragDropTarget.CancelZone,
+                                    coords.boundsInRoot()
+                                )
+                            }
+                        }
+                    )
+                }
+
+                DraggedGhostsOverlay(
+                    controller = dragController,
+                    rootOriginInWindow = rootOriginInWindow,
+                    currentLocation = state.location,
+                    showLeftEdgeHint = !drawerState.isDrawerPinnedNextToFiles && !drawerState.isModalDrawerOpen,
+                    isDrawerOpeningOnLeftEdge = isPointerAtLeftEdge,
+                    thumbnailManager = thumbnailManager
+                )
             }
         }
     }
@@ -884,9 +1222,58 @@ private fun HomeNavigationContent(
     onToggleSearchActive: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     tagPrefix: String,
+    dragController: FileDragDropController? = null,
+    isDrawerContainer: Boolean = false,
+    topBarBottomInRootPx: Float = 0f,
+    onSidebarAutoScrollingChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val density = LocalDensity.current
+    val gridState = rememberLazyGridState()
+    val currentOnSidebarAutoScrollingChange by rememberUpdatedState(onSidebarAutoScrollingChange)
+
+    if (isDrawerContainer && dragController != null) {
+        DisposableEffect(dragController) {
+            onDispose {
+                dragController.sidebarViewportBounds = null
+            }
+        }
+    }
+
+    LaunchedEffect(dragController?.isDragging, isDrawerContainer, topBarBottomInRootPx) {
+        if (dragController == null || !isDrawerContainer || !dragController.isDragging) {
+            currentOnSidebarAutoScrollingChange(false)
+            return@LaunchedEffect
+        }
+        val edgeZonePx = with(density) { 56.dp.toPx() }
+        val minStepPx = with(density) { 3.dp.toPx() }
+        val maxStepPx = with(density) { 14.dp.toPx() }
+        try {
+            while (dragController.isDragging) {
+                val delta = calculateEdgeAutoScrollDeltaPx(
+                    pointerPos = dragController.pointerRootPos,
+                    viewportBounds = dragController.sidebarViewportBounds,
+                    edgeZonePx = edgeZonePx,
+                    minStepPx = minStepPx,
+                    maxStepPx = maxStepPx,
+                    topReservedPx = topBarBottomInRootPx
+                )
+                currentOnSidebarAutoScrollingChange(delta != 0f)
+                if (delta != 0f) {
+                    gridState.scrollBy(delta)
+                    dragController.updatePointer(
+                        rootPos = dragController.pointerRootPos,
+                        isModalDrawerOpen = true,
+                        isPinnedDrawer = true
+                    )
+                }
+                delay(16L)
+            }
+        } finally {
+            currentOnSidebarAutoScrollingChange(false)
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         if (showHeader) {
@@ -958,10 +1345,22 @@ private fun HomeNavigationContent(
         }
 
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(favoritesColumns),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .then(
+                    if (isDrawerContainer && dragController != null) {
+                        Modifier.onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                dragController.sidebarViewportBounds = coords.boundsInRoot()
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .testTag("${tagPrefix}home_grid"),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -998,12 +1397,45 @@ private fun HomeNavigationContent(
                 val isActive = currentLocation is BrowserLocation.Directory &&
                     currentLocation.storage.id == fav.storageId &&
                     currentLocation.relativePath.trim('/') == fav.relativePath.trim('/')
+                val dropDest = remember(fav, storages, isDrawerContainer) {
+                    if (isDrawerContainer && fav.isDirectory) {
+                        resolveDirectoryForPinnedFavorite(fav, storages)
+                    } else {
+                        null
+                    }
+                }
+                val dropTarget = remember(fav, dropDest) {
+                    dropDest?.let { FileDragDropTarget.SidebarFavoriteFolder(fav, it) }
+                }
+                if (isDrawerContainer && dragController != null && dropTarget != null) {
+                    DisposableEffect(dropTarget.key) {
+                        onDispose {
+                            dragController.unregisterDropTarget(dropTarget.key)
+                        }
+                    }
+                }
+                val isDropHovered = isDrawerContainer &&
+                    dropTarget != null &&
+                    dragController?.hoveredTarget?.key == dropTarget.key
                 HomeSectionCard(
                     icon = if (fav.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Star,
                     label = fav.label,
                     isActive = isActive,
+                    isDragDropHovered = isDropHovered,
                     onClick = { onPinnedFavoriteClick(fav) },
-                    modifier = Modifier.testTag("${tagPrefix}pinned_favorite_${fav.id}")
+                    modifier = Modifier
+                        .then(
+                            if (isDrawerContainer && dragController != null && dropTarget != null) {
+                                Modifier.onGloballyPositioned { coords ->
+                                    if (coords.isAttached) {
+                                        dragController.registerDropTarget(dropTarget, coords.boundsInRoot())
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .testTag("${tagPrefix}pinned_favorite_${fav.id}")
                 )
             }
 
@@ -1026,6 +1458,24 @@ private fun HomeNavigationContent(
                 val usageCompactGb = formatStorageCompactGb(storage)
 
                 item(key = "storage:${storage.id}", span = { GridItemSpan(favoritesColumns) }) {
+                    val storageDropTarget = remember(storage, isDrawerContainer) {
+                        val isUnlinkedSaf = storage.kind == StorageKind.SAF_TREE && !storage.isLinkedSaf
+                        if (isDrawerContainer && !isUnlinkedSaf) {
+                            FileDragDropTarget.SidebarStorage(storage)
+                        } else {
+                            null
+                        }
+                    }
+                    if (isDrawerContainer && dragController != null && storageDropTarget != null) {
+                        DisposableEffect(storageDropTarget.key) {
+                            onDispose {
+                                dragController.unregisterDropTarget(storageDropTarget.key)
+                            }
+                        }
+                    }
+                    val isDropHovered = isDrawerContainer &&
+                        storageDropTarget != null &&
+                        dragController?.hoveredTarget?.key == storageDropTarget.key
                     HomeSectionCard(
                         icon = storageIcon(storage),
                         provider = storage.providerId?.let { RcloneProviderCatalog.findById(it) },
@@ -1037,13 +1487,26 @@ private fun HomeNavigationContent(
                         progressTag = "${tagPrefix}storage_progress_${storage.id}",
                         usageTextTag = "${tagPrefix}storage_usage_${storage.id}",
                         isActive = isActive,
+                        isDragDropHovered = isDropHovered,
                         onClick = { onStorageClick(storage) },
                         onLongClick = if (storage.kind == StorageKind.REMOTE || storage.kind == StorageKind.SAF_TREE) {
                             { onStorageLongPress(storage) }
                         } else {
                             null
                         },
-                        modifier = Modifier.testTag("${tagPrefix}storage_card_${storage.id}")
+                        modifier = Modifier
+                            .then(
+                                if (isDrawerContainer && dragController != null && storageDropTarget != null) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            dragController.registerDropTarget(storageDropTarget, coords.boundsInRoot())
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("${tagPrefix}storage_card_${storage.id}")
                     )
                 }
 
@@ -1052,8 +1515,11 @@ private fun HomeNavigationContent(
                     if (treeNodes.isNotEmpty()) {
                         item(key = "tree:${storage.id}", span = { GridItemSpan(favoritesColumns) }) {
                             SidebarBreadcrumbTreeView(
+                                storage = storage,
                                 nodes = treeNodes,
                                 tagPrefix = tagPrefix,
+                                dragController = dragController,
+                                enableDropTargets = isDrawerContainer && dragController != null,
                                 onNodeClick = { node ->
                                     onBreadcrumbClick(storage, node.relativePath, node.safTrail)
                                 },
@@ -1084,6 +1550,7 @@ private fun HomeSectionCard(
     usageDescription: String? = null,
     progressTag: String? = null,
     usageTextTag: String? = null,
+    isDragDropHovered: Boolean = false,
     onLongClick: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
@@ -1091,6 +1558,13 @@ private fun HomeSectionCard(
     ElevatedCard(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isDragDropHovered) {
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+                } else {
+                    Modifier
+                }
+            )
             .clip(shape)
             .combinedClickable(
                 onClick = onClick,
@@ -1103,7 +1577,11 @@ private fun HomeSectionCard(
             ),
         shape = shape,
         colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = if (isDragDropHovered) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
         )
     ) {
         Row(
@@ -1119,7 +1597,7 @@ private fun HomeSectionCard(
                 modifier = Modifier.size(36.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val iconTint = if (isActive) {
+                    val iconTint = if (isActive || isDragDropHovered) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -1144,7 +1622,7 @@ private fun HomeSectionCard(
             val meterColor = when {
                 clampedFraction != null && clampedFraction >= 0.9f ->
                     MaterialTheme.colorScheme.error.copy(alpha = 0.62f)
-                isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                isActive || isDragDropHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                 else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
             }
             Column(
@@ -1158,8 +1636,8 @@ private fun HomeSectionCard(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isActive) {
+                        fontWeight = if (isActive || isDragDropHovered) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isActive || isDragDropHovered) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -1327,8 +1805,11 @@ private fun buildBreadcrumbTreeNodes(location: BrowserLocation.Directory): List<
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SidebarBreadcrumbTreeView(
+    storage: StorageVolumeInfo,
     nodes: List<BreadcrumbTreeNode>,
     tagPrefix: String,
+    dragController: FileDragDropController?,
+    enableDropTargets: Boolean,
     onNodeClick: (BreadcrumbTreeNode) -> Unit,
     onNodeLongPress: (BreadcrumbTreeNode) -> Unit
 ) {
@@ -1346,14 +1827,54 @@ private fun SidebarBreadcrumbTreeView(
             val isLast = depth == nodes.lastIndex
             val indentStart = (depth.coerceAtMost(4) * 14).dp
             val pillShape = RoundedCornerShape(14.dp)
+            val dropTarget = remember(storage, node, enableDropTargets) {
+                if (enableDropTargets && !(storage.kind == StorageKind.SAF_TREE && !storage.isLinkedSaf)) {
+                    FileDragDropTarget.SidebarBreadcrumb(
+                        destination = BrowserLocation.Directory(
+                            storage = storage,
+                            relativePath = node.relativePath,
+                            safTrail = node.safTrail
+                        ),
+                        displayName = node.name
+                    )
+                } else {
+                    null
+                }
+            }
+            if (enableDropTargets && dragController != null && dropTarget != null) {
+                DisposableEffect(dropTarget.key) {
+                    onDispose {
+                        dragController.unregisterDropTarget(dropTarget.key)
+                    }
+                }
+            }
+            val isDropHovered = enableDropTargets &&
+                dropTarget != null &&
+                dragController?.hoveredTarget?.key == dropTarget.key
 
             Surface(
-                color = if (isLast) activeContainer else Color.Transparent,
+                color = when {
+                    isDropHovered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    isLast -> activeContainer
+                    else -> Color.Transparent
+                },
+                border = if (isDropHovered) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                 shape = pillShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = indentStart)
                     .heightIn(min = 48.dp)
+                    .then(
+                        if (enableDropTargets && dragController != null && dropTarget != null) {
+                            Modifier.onGloballyPositioned { coords ->
+                                if (coords.isAttached) {
+                                    dragController.registerDropTarget(dropTarget, coords.boundsInRoot())
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(pillShape)
                     .combinedClickable(
                         onClick = { onNodeClick(node) },
@@ -1374,7 +1895,7 @@ private fun SidebarBreadcrumbTreeView(
                     Icon(
                         imageVector = if (isLast) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
                         contentDescription = null,
-                        tint = if (isLast) {
+                        tint = if (isLast || isDropHovered) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -1384,8 +1905,8 @@ private fun SidebarBreadcrumbTreeView(
                     Text(
                         text = node.name,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isLast) {
+                        fontWeight = if (isLast || isDropHovered) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isLast || isDropHovered) {
                             MaterialTheme.colorScheme.onSecondaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -1599,16 +2120,33 @@ private fun EntryListRow(
     thumbnailManager: ThumbnailManager,
     onTap: () -> Unit,
     onLongPress: (() -> Unit)? = null,
+    isBeingDragged: Boolean = false,
+    isDragDropHovered: Boolean = false,
+    springLoadProgress: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val isActiveOrHovered = isHovered || isPressed || isFocused
+    val isActiveOrHovered = isHovered || isPressed || isFocused || isDragDropHovered
+    val hoverShape = RoundedCornerShape(14.dp)
 
     val rowModifier = modifier
         .fillMaxWidth()
+        .alpha(if (isBeingDragged) 0.35f else 1f)
+        .then(
+            if (isDragDropHovered) {
+                Modifier
+                    .background(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        shape = hoverShape
+                    )
+                    .border(2.dp, MaterialTheme.colorScheme.primary, hoverShape)
+            } else {
+                Modifier
+            }
+        )
         .hoverable(interactionSource = interactionSource)
         .let { base ->
             if (onLongPress != null) {
@@ -1628,26 +2166,46 @@ private fun EntryListRow(
         }
         .padding(horizontal = 10.dp, vertical = 8.dp)
 
-    Row(
-        modifier = rowModifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        FileThumbnailBox(
-            entry = entry,
-            thumbnailManager = thumbnailManager,
-            size = 46.dp,
-            isSelected = isSelected,
-            isActiveOrHovered = isActiveOrHovered,
-            modifier = Modifier.testTag("list_thumbnail_${entry.name}")
-        )
-        Text(
-            text = entry.name,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+    Column(modifier = rowModifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FileThumbnailBox(
+                entry = entry,
+                thumbnailManager = thumbnailManager,
+                size = 46.dp,
+                isSelected = isSelected,
+                isActiveOrHovered = isActiveOrHovered,
+                modifier = Modifier.testTag("list_thumbnail_${entry.name}")
+            )
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (isDragDropHovered && springLoadProgress > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.20f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(springLoadProgress.coerceIn(0f, 1f))
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+        }
     }
 }
 
@@ -1659,19 +2217,36 @@ private fun EntryGridTile(
     thumbnailManager: ThumbnailManager,
     onTap: () -> Unit,
     onLongPress: (() -> Unit)? = null,
+    isBeingDragged: Boolean = false,
+    isDragDropHovered: Boolean = false,
+    springLoadProgress: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val isActiveOrHovered = isHovered || isPressed || isFocused
+    val isActiveOrHovered = isHovered || isPressed || isFocused || isDragDropHovered
     val thumbnailLabelGap = with(LocalDensity.current) {
         MaterialTheme.typography.labelMedium.lineHeight.toDp()
     }
+    val hoverShape = RoundedCornerShape(14.dp)
 
     val tileModifier = modifier
         .fillMaxWidth()
+        .alpha(if (isBeingDragged) 0.35f else 1f)
+        .then(
+            if (isDragDropHovered) {
+                Modifier
+                    .background(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        shape = hoverShape
+                    )
+                    .border(2.dp, MaterialTheme.colorScheme.primary, hoverShape)
+            } else {
+                Modifier
+            }
+        )
         .hoverable(interactionSource = interactionSource)
         .let { base ->
             if (onLongPress != null) {
@@ -1715,15 +2290,39 @@ private fun EntryGridTile(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("grid_entry_label_${entry.name}")
         )
+        if (isDragDropHovered && springLoadProgress > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.7f)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.20f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(springLoadProgress.coerceIn(0f, 1f))
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun DirectoryEntriesView(
     entries: List<BrowserEntry>,
+    storages: List<StorageVolumeInfo>,
+    currentLocation: BrowserLocation,
     viewMode: FileViewMode,
     selectedIds: Set<String>,
     thumbnailManager: ThumbnailManager,
+    dragController: FileDragDropController,
+    isModalDrawerOpen: Boolean,
+    isPinnedDrawer: Boolean,
+    topReservedPx: Float,
+    onAutoScrollingChange: (Boolean) -> Unit,
     onEntryTap: (BrowserEntry) -> Unit,
     onSelectionChanged: (Set<String>) -> Unit
 ) {
@@ -1737,8 +2336,15 @@ private fun DirectoryEntriesView(
     val currentEntries by rememberUpdatedState(entries)
     val currentSelectedIds by rememberUpdatedState(selectedIds)
     val currentOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
+    val currentOnAutoScrollingChange by rememberUpdatedState(onAutoScrollingChange)
 
     var autoScrollDelta by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(dragController) {
+        onDispose {
+            dragController.fileListViewportBounds = null
+        }
+    }
 
     LaunchedEffect(autoScrollDelta, viewMode) {
         if (autoScrollDelta != 0f) {
@@ -1750,6 +2356,44 @@ private fun DirectoryEntriesView(
                 }
                 delay(16L)
             }
+        }
+    }
+
+    LaunchedEffect(dragController.isDragging, isModalDrawerOpen, isPinnedDrawer, viewMode, topReservedPx) {
+        if (!dragController.isDragging || isModalDrawerOpen) {
+            currentOnAutoScrollingChange(false)
+            return@LaunchedEffect
+        }
+        val edgeZonePx = with(density) { 64.dp.toPx() }
+        val minStepPx = with(density) { 3.dp.toPx() }
+        val maxStepPx = with(density) { 16.dp.toPx() }
+        try {
+            while (dragController.isDragging && !isModalDrawerOpen) {
+                val delta = calculateEdgeAutoScrollDeltaPx(
+                    pointerPos = dragController.pointerRootPos,
+                    viewportBounds = dragController.fileListViewportBounds,
+                    edgeZonePx = edgeZonePx,
+                    minStepPx = minStepPx,
+                    maxStepPx = maxStepPx,
+                    topReservedPx = topReservedPx
+                )
+                currentOnAutoScrollingChange(delta != 0f)
+                if (delta != 0f) {
+                    if (viewMode == FileViewMode.LIST) {
+                        listState.scrollBy(delta)
+                    } else {
+                        gridState.scrollBy(delta)
+                    }
+                    dragController.updatePointer(
+                        rootPos = dragController.pointerRootPos,
+                        isModalDrawerOpen = false,
+                        isPinnedDrawer = isPinnedDrawer
+                    )
+                }
+                delay(16L)
+            }
+        } finally {
+            currentOnAutoScrollingChange(false)
         }
     }
 
@@ -1801,6 +2445,18 @@ private fun DirectoryEntriesView(
 
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (dragController.isDragging) {
+                return@awaitEachGesture
+            }
+            val preHitIdx = findHitIndex(down.position)
+            val preSnapshot = currentEntries
+            if (preHitIdx != null &&
+                preHitIdx in preSnapshot.indices &&
+                preSnapshot[preHitIdx].id in currentSelectedIds
+            ) {
+                return@awaitEachGesture
+            }
+
             val holdTimeoutMs = if (currentSelectedIds.isNotEmpty()) 220L else viewConfiguration.longPressTimeoutMillis
 
             val endedEarly = withTimeoutOrNull(holdTimeoutMs) {
@@ -1865,11 +2521,24 @@ private fun DirectoryEntriesView(
         }
     }
 
+    val draggedIds = remember(dragController.isDragging, dragController.draggedEntries) {
+        if (dragController.isDragging) {
+            dragController.draggedEntries.mapTo(HashSet()) { it.id }
+        } else {
+            emptySet()
+        }
+    }
+
     if (viewMode == FileViewMode.LIST) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        dragController.fileListViewportBounds = coords.boundsInRoot()
+                    }
+                }
                 .then(selectionGestureModifier)
                 .testTag("file_list_view"),
             contentPadding = PaddingValues(
@@ -1881,12 +2550,39 @@ private fun DirectoryEntriesView(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             itemsIndexed(entries, key = { _, item -> item.id }) { index, entry ->
+                val folderDest = remember(entry, storages, currentLocation) {
+                    resolveDirectoryForFolderEntry(entry, storages, currentLocation)
+                }
+                val folderDropTarget = remember(entry, folderDest) {
+                    folderDest?.let { FileDragDropTarget.EntryFolder(entry, it) }
+                }
+                DisposableEffect(entry.id, folderDropTarget?.key) {
+                    onDispose {
+                        dragController.unregisterEntryBounds(entry.id)
+                        folderDropTarget?.let { dragController.unregisterDropTarget(it.key) }
+                    }
+                }
+                val isHovered = folderDropTarget != null &&
+                    dragController.hoveredTarget?.key == folderDropTarget.key
                 EntryListRow(
                     entry = entry,
                     isSelected = entry.id in selectedIds,
                     thumbnailManager = thumbnailManager,
                     onTap = { onEntryTap(entry) },
-                    modifier = Modifier.testTag("browser_entry_${index}")
+                    isBeingDragged = entry.id in draggedIds,
+                    isDragDropHovered = isHovered,
+                    springLoadProgress = if (isHovered) dragController.springLoadProgress else 0f,
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                val bounds = coords.boundsInRoot()
+                                dragController.registerEntryBounds(entry.id, bounds)
+                                if (folderDropTarget != null) {
+                                    dragController.registerDropTarget(folderDropTarget, bounds)
+                                }
+                            }
+                        }
+                        .testTag("browser_entry_${index}")
                 )
             }
         }
@@ -1896,6 +2592,11 @@ private fun DirectoryEntriesView(
             columns = GridCells.Adaptive(minSize = 100.dp),
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) {
+                        dragController.fileListViewportBounds = coords.boundsInRoot()
+                    }
+                }
                 .then(selectionGestureModifier)
                 .testTag("file_grid_view"),
             contentPadding = PaddingValues(
@@ -1908,12 +2609,39 @@ private fun DirectoryEntriesView(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             itemsIndexed(entries, key = { _, item -> item.id }) { index, entry ->
+                val folderDest = remember(entry, storages, currentLocation) {
+                    resolveDirectoryForFolderEntry(entry, storages, currentLocation)
+                }
+                val folderDropTarget = remember(entry, folderDest) {
+                    folderDest?.let { FileDragDropTarget.EntryFolder(entry, it) }
+                }
+                DisposableEffect(entry.id, folderDropTarget?.key) {
+                    onDispose {
+                        dragController.unregisterEntryBounds(entry.id)
+                        folderDropTarget?.let { dragController.unregisterDropTarget(it.key) }
+                    }
+                }
+                val isHovered = folderDropTarget != null &&
+                    dragController.hoveredTarget?.key == folderDropTarget.key
                 EntryGridTile(
                     entry = entry,
                     isSelected = entry.id in selectedIds,
                     thumbnailManager = thumbnailManager,
                     onTap = { onEntryTap(entry) },
-                    modifier = Modifier.testTag("browser_entry_${index}")
+                    isBeingDragged = entry.id in draggedIds,
+                    isDragDropHovered = isHovered,
+                    springLoadProgress = if (isHovered) dragController.springLoadProgress else 0f,
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                val bounds = coords.boundsInRoot()
+                                dragController.registerEntryBounds(entry.id, bounds)
+                                if (folderDropTarget != null) {
+                                    dragController.registerDropTarget(folderDropTarget, bounds)
+                                }
+                            }
+                        }
+                        .testTag("browser_entry_${index}")
                 )
             }
         }

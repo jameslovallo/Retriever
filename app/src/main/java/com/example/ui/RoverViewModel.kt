@@ -41,6 +41,7 @@ import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
+import com.example.ui.components.filterDroppableEntries
 import com.example.viewer.FileViewerRepository
 import com.example.viewer.FileViewerState
 import com.example.viewer.ViewerFormatDetector
@@ -486,6 +487,22 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         safTrail: List<Pair<String, String>> = emptyList()
     ) {
         openStorage(storage, relativePath, safTrail)
+    }
+
+    /**
+     * Navigates to [destination] during an active file drag-and-drop gesture without clearing
+     * [_selectedIds], closes any modal drawer, and reloads the destination listing so the user can
+     * continue dragging to subfolders or restore the origin directory on cancel.
+     */
+    fun navigateForFileDrag(destination: BrowserLocation) {
+        closeModalDrawer()
+        clearGlobalSearchInternal()
+        _location.value = destination
+        if (destination is BrowserLocation.Home) {
+            _entries.value = emptyList()
+        } else {
+            reloadEntries(destination)
+        }
     }
 
     fun openStorageDirectoryById(
@@ -953,6 +970,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 onFailure = { _statusMessage.value = it.message ?: "Extract failed" }
             )
         }
+    }
+
+    fun dropDraggedEntries(entries: List<BrowserEntry>, destination: BrowserLocation.Directory) {
+        val valid = filterDroppableEntries(entries, destination)
+        if (valid.isEmpty()) return
+        transferSelected(valid, destination, isMove = true)
     }
 
     fun transferSelected(entries: List<BrowserEntry>, destination: BrowserLocation.Directory, isMove: Boolean) {

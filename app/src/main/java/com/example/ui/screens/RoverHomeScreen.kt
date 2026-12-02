@@ -134,6 +134,8 @@ fun RoverHomeScreen(
     onUpdateDrawerWindowLayout: (Dp, Dp) -> Unit,
     onOpenModalDrawer: () -> Unit,
     onCloseModalDrawer: () -> Unit,
+    onDragNavigate: (BrowserLocation) -> Unit,
+    onDropEntries: (List<BrowserEntry>, BrowserLocation.Directory) -> Unit,
     onBrowseRemoteVolume: (MountedRemote) -> Unit,
     onRequestLinkGoogleDriveSaf: (String?) -> Unit,
     onUnlinkGoogleDriveSaf: () -> Unit,
@@ -362,6 +364,8 @@ fun RoverHomeScreen(
                 onSearchQueryChange = onGlobalSearchQueryChange,
                 onOpenModalDrawer = onOpenModalDrawer,
                 onCloseModalDrawer = onCloseModalDrawer,
+                onDragNavigate = onDragNavigate,
+                onDropEntries = onDropEntries,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)

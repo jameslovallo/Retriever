@@ -1,9 +1,16 @@
 package com.example
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
+import com.example.model.BrowserEntry
+import com.example.model.BrowserLocation
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
+import com.example.ui.components.calculateEdgeAutoScrollDeltaPx
+import com.example.ui.components.canDropEntriesIntoDirectory
 import com.example.ui.components.computeStorageUsageFraction
+import com.example.ui.components.filterDroppableEntries
 import com.example.ui.components.formatStorageCompactGb
 import com.example.ui.computeNavigationDrawerState
 import com.example.ui.screens.shouldUsePersistentSidebar
@@ -134,5 +141,112 @@ class ExampleUnitTest {
       totalBytes = 15L * gib
     )
     assertNull(formatStorageCompactGb(unlinkedSaf))
+  }
+
+  @Test
+  fun dragDropValidationPreventsSelfDescendantAndSameParentMoves() {
+    val internal = StorageVolumeInfo(
+      id = "internal",
+      name = "Internal storage",
+      kind = StorageKind.INTERNAL,
+      rootPath = "/tmp/rover_unit_root"
+    )
+    val remote = StorageVolumeInfo(
+      id = "remote:box",
+      name = "Box",
+      kind = StorageKind.REMOTE,
+      rootPath = "box:",
+      remoteId = "box"
+    )
+    val unlinkedSaf = StorageVolumeInfo(
+      id = "drive_saf",
+      name = "Google Drive",
+      kind = StorageKind.SAF_TREE,
+      isLinkedSaf = false
+    )
+
+    val noteFile = BrowserEntry(
+      id = "f1",
+      name = "note.txt",
+      path = "/tmp/rover_unit_root/Docs/note.txt",
+      isDirectory = false,
+      sizeBytes = 10L,
+      createdAtMs = 1L,
+      lastModifiedMs = 1L,
+      lastAccessedMs = 1L,
+      mimeType = "text/plain",
+      extension = "txt",
+      storageId = internal.id,
+      storageKind = StorageKind.INTERNAL
+    )
+    val docsDir = BrowserEntry(
+      id = "d1",
+      name = "Docs",
+      path = "/tmp/rover_unit_root/Docs",
+      isDirectory = true,
+      sizeBytes = 0L,
+      createdAtMs = 1L,
+      lastModifiedMs = 1L,
+      lastAccessedMs = 1L,
+      mimeType = "vnd.android.document/directory",
+      extension = "",
+      storageId = internal.id,
+      storageKind = StorageKind.INTERNAL
+    )
+
+    val sameParent = BrowserLocation.Directory(internal, "Docs")
+    val nestedChild = BrowserLocation.Directory(internal, "Docs/Sub")
+    val siblingArchive = BrowserLocation.Directory(internal, "Archive")
+    val remoteRoot = BrowserLocation.Directory(remote, "")
+    val unlinkedDest = BrowserLocation.Directory(unlinkedSaf, "")
+
+    assertFalse(canDropEntriesIntoDirectory(listOf(noteFile), sameParent))
+    assertFalse(canDropEntriesIntoDirectory(listOf(docsDir), sameParent))
+    assertFalse(canDropEntriesIntoDirectory(listOf(docsDir), nestedChild))
+    assertEquals(listOf(noteFile), filterDroppableEntries(listOf(noteFile, docsDir), nestedChild))
+
+    assertTrue(canDropEntriesIntoDirectory(listOf(noteFile, docsDir), siblingArchive))
+    assertEquals(listOf(noteFile, docsDir), filterDroppableEntries(listOf(noteFile, docsDir), siblingArchive))
+    assertTrue(canDropEntriesIntoDirectory(listOf(noteFile), remoteRoot))
+    assertFalse(canDropEntriesIntoDirectory(listOf(noteFile), unlinkedDest))
+  }
+
+  @Test
+  fun edgeAutoScrollDeltaScalesGraduallyNearTopAndBottomEdges() {
+    val viewport = Rect(left = 0f, top = 100f, right = 500f, bottom = 900f)
+    val edgeZone = 100f
+    val minStep = 4f
+    val maxStep = 20f
+
+    // Middle of viewport -> 0
+    assertEquals(
+      0f,
+      calculateEdgeAutoScrollDeltaPx(Offset(250f, 500f), viewport, edgeZone, minStep, maxStep),
+      0.001f
+    )
+    // Above top edge / in cancel zone (y < topReservedPx) -> 0
+    assertEquals(
+      0f,
+      calculateEdgeAutoScrollDeltaPx(
+        Offset(250f, 120f),
+        viewport,
+        edgeZone,
+        minStep,
+        maxStep,
+        topReservedPx = 150f
+      ),
+      0.001f
+    )
+    // Closer to top scrolls faster negatively than near edge threshold
+    val gentleUp = calculateEdgeAutoScrollDeltaPx(Offset(250f, 175f), viewport, edgeZone, minStep, maxStep)
+    val strongUp = calculateEdgeAutoScrollDeltaPx(Offset(250f, 110f), viewport, edgeZone, minStep, maxStep)
+    assertTrue(gentleUp < 0f)
+    assertTrue(strongUp < gentleUp)
+
+    // Closer to bottom scrolls faster positively than near edge threshold
+    val gentleDown = calculateEdgeAutoScrollDeltaPx(Offset(250f, 825f), viewport, edgeZone, minStep, maxStep)
+    val strongDown = calculateEdgeAutoScrollDeltaPx(Offset(250f, 890f), viewport, edgeZone, minStep, maxStep)
+    assertTrue(gentleDown > 0f)
+    assertTrue(strongDown > gentleDown)
   }
 }

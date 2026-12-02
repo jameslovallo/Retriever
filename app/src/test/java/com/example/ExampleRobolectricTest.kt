@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
@@ -723,8 +726,10 @@ class ExampleRobolectricTest {
                 // Open nested folder to verify expressive tree view breadcrumbs + long press actions
                 composeRule.onNodeWithText(testFolder.name).performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithTag("drawer_tree_node_0").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty()
                 }
+                composeRule.onNodeWithTag("drawer_home_grid")
+                    .performScrollToNode(hasTestTag("drawer_tree_node_0"))
                 composeRule.onNodeWithTag("drawer_breadcrumb_tree").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_tree_node_0").performTouchInput { longClick() }
                 composeRule.waitUntil(timeoutMillis = 2_000) {
@@ -1832,5 +1837,331 @@ class ExampleRobolectricTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun draggingSelectedFilesShowsGhostsCountAndCancelZoneAndDropsIntoFolder() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "DragDropDropTest_${System.currentTimeMillis()}").apply { mkdirs() }
+        val targetDir = File(workspace, "TargetDir").apply { mkdirs() }
+        val alphaFile = File(workspace, "alpha.txt").apply { writeText("alpha") }
+        val betaFile = File(workspace, "beta.txt").apply { writeText("beta") }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("alpha.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Select both alpha.txt and beta.txt (after selection, tapping adds to selection)
+                composeRule.onNodeWithText("alpha.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("beta.txt").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithText("2 selected", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("2 selected", useUnmergedTree = true).assertIsDisplayed()
+
+                val alphaCenter = composeRule.onNodeWithText("alpha.txt").fetchSemanticsNode().boundsInRoot.center
+                val targetCenter = composeRule.onNodeWithText("TargetDir").fetchSemanticsNode().boundsInRoot.center
+
+                composeRule.onRoot().performTouchInput {
+                    down(alphaCenter)
+                    advanceEventTime(260L)
+                    moveBy(Offset(24f, 0f))
+                }
+
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("drag_ghost_cluster").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("drag_ghost_cluster").assertIsDisplayed()
+                composeRule.onNodeWithTag("drag_item_count_badge").assertIsDisplayed()
+                composeRule.onNodeWithTag("drag_item_count_badge").assertTextContains("2")
+                composeRule.onNodeWithTag("drag_cancel_drop_zone").assertIsDisplayed()
+                composeRule.onNodeWithText("Drag here to cancel").assertIsDisplayed()
+
+                composeRule.onRoot().performTouchInput {
+                    moveTo(targetCenter)
+                }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("drag_target_status_pill").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("drag_target_status_pill").assertTextContains("Move to TargetDir")
+
+                composeRule.onRoot().performTouchInput {
+                    up()
+                }
+
+                composeRule.waitUntil(timeoutMillis = 4_000) {
+                    File(targetDir, "alpha.txt").exists() &&
+                        File(targetDir, "beta.txt").exists() &&
+                        !alphaFile.exists() &&
+                        !betaFile.exists()
+                }
+                assertTrue(File(targetDir, "alpha.txt").exists())
+                assertTrue(File(targetDir, "beta.txt").exists())
+                assertFalse(alphaFile.exists())
+                assertFalse(betaFile.exists())
+            }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun draggingToLeftEdgeOpensSidebarHoveringFavoriteNavigatesAndCancelRestoresOrigin() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "DragSidebarCancel_${System.currentTimeMillis()}").apply { mkdirs() }
+        val sourceDir = File(workspace, "SourceFolder").apply { mkdirs() }
+        val favDir = File(workspace, "FavDestFolder").apply { mkdirs() }
+        val docFile = File(sourceDir, "doc.txt").apply { writeText("keep-me-at-source") }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                // First pin FavDestFolder to favorites using the top-bar star button
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("FavDestFolder").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("FavDestFolder").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("toggle_favorite_button").performClick()
+
+                // Navigate back up and open SourceFolder
+                scenario.onActivity { activity ->
+                    EspressoCompat.pressBack(activity)
+                }
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("SourceFolder").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("SourceFolder").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("doc.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Select doc.txt then begin drag toward left edge
+                composeRule.onNodeWithText("doc.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                val docBounds = composeRule.onNodeWithText("doc.txt").fetchSemanticsNode().boundsInRoot
+                composeRule.onRoot().performTouchInput {
+                    down(docBounds.center)
+                    advanceEventTime(260L)
+                    moveBy(Offset(-20f, 0f))
+                }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("drag_ghost_cluster").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Drag to left edge below top bar to pop open the modal sidebar
+                composeRule.onRoot().performTouchInput {
+                    moveTo(Offset(10f, docBounds.center.y))
+                }
+                val favTag = "drawer_pinned_favorite_fav:internal:${favDir.absolutePath.trimEnd('/')}"
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag(favTag).fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Hover over pinned favorite in sidebar -> opens FavDestFolder and closes modal drawer
+                val favCenter = composeRule.onNodeWithTag(favTag).fetchSemanticsNode().boundsInRoot.center
+                composeRule.onRoot().performTouchInput {
+                    moveTo(favCenter)
+                }
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Move into top navigation cancel zone and drop -> restores origin (SourceFolder) without moving file
+                val cancelCenter = composeRule.onNodeWithTag("drag_cancel_drop_zone").fetchSemanticsNode().boundsInRoot.center
+                composeRule.onRoot().performTouchInput {
+                    moveTo(cancelCenter)
+                }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithText("Release to cancel").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onRoot().performTouchInput {
+                    up()
+                }
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("doc.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                assertTrue(docFile.exists())
+                assertFalse(File(favDir, "doc.txt").exists())
+            }
+        } finally {
+            runBlocking { com.example.data.RoverPreferences(app).setPinnedFavorites(emptyList()) }
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun springLoadingFolderOpensSubfolderMidDragAndDropsInside() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "SpringLoadTest_${System.currentTimeMillis()}").apply { mkdirs() }
+        val outerFolder = File(workspace, "OuterFolder").apply { mkdirs() }
+        val deepFolder = File(outerFolder, "DeepFolder").apply { mkdirs() }
+        val sourceFile = File(workspace, "payload.txt").apply { writeText("nested-move") }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("payload.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("payload.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                val payloadCenter = composeRule.onNodeWithText("payload.txt").fetchSemanticsNode().boundsInRoot.center
+                val outerCenter = composeRule.onNodeWithText("OuterFolder").fetchSemanticsNode().boundsInRoot.center
+
+                composeRule.onRoot().performTouchInput {
+                    down(payloadCenter)
+                    advanceEventTime(260L)
+                    moveBy(Offset(20f, 0f))
+                }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("drag_ghost_cluster").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Hover over OuterFolder until it spring-loads open revealing DeepFolder
+                composeRule.onRoot().performTouchInput {
+                    moveTo(outerCenter)
+                }
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("DeepFolder").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Move over DeepFolder and release to drop into the deeper directory
+                val deepCenter = composeRule.onNodeWithText("DeepFolder").fetchSemanticsNode().boundsInRoot.center
+                composeRule.onRoot().performTouchInput {
+                    moveTo(deepCenter)
+                    up()
+                }
+
+                composeRule.waitUntil(timeoutMillis = 4_000) {
+                    File(deepFolder, "payload.txt").exists() && !sourceFile.exists()
+                }
+                assertTrue(File(deepFolder, "payload.txt").exists())
+                assertFalse(sourceFile.exists())
+            }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun dragToSelectStillWorksWhenNoFilesAreInitiallySelected() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "DragSelectCoexist_${System.currentTimeMillis()}").apply { mkdirs() }
+        File(workspace, "one.txt").writeText("1")
+        File(workspace, "two.txt").writeText("2")
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("one.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                val oneCenter = composeRule.onNodeWithText("one.txt").fetchSemanticsNode().boundsInRoot.center
+                val twoCenter = composeRule.onNodeWithText("two.txt").fetchSemanticsNode().boundsInRoot.center
+
+                composeRule.onRoot().performTouchInput {
+                    down(oneCenter)
+                    advanceEventTime(650L)
+                    moveTo(twoCenter)
+                    up()
+                }
+
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithText("2 selected", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("2 selected", useUnmergedTree = true).assertIsDisplayed()
+                composeRule.onNodeWithTag("drag_ghost_cluster").assertDoesNotExist()
+            }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+}
+
+private object EspressoCompat {
+    fun pressBack(activity: MainActivity) {
+        activity.onBackPressedDispatcher.onBackPressed()
     }
 }
