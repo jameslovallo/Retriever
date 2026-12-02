@@ -159,7 +159,7 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("storage_card_internal", useUnmergedTree = true).assertIsDisplayed()
                 composeRule.onNodeWithTag("storage_usage_internal", useUnmergedTree = true)
                     .assertIsDisplayed()
-                    .assertTextEquals("96/128GB")
+                    .assertTextEquals("96/128 GB")
                 composeRule.onNodeWithTag("storage_progress_internal", useUnmergedTree = true)
                     .assertIsDisplayed()
                     .assert(
@@ -713,7 +713,7 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("drawer_storage_card_internal").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_storage_usage_internal", useUnmergedTree = true)
                     .assertIsDisplayed()
-                    .assertTextEquals("96/128GB")
+                    .assertTextEquals("96/128 GB")
                 composeRule.onNodeWithTag("drawer_storage_progress_internal", useUnmergedTree = true)
                     .assertIsDisplayed()
                     .assert(

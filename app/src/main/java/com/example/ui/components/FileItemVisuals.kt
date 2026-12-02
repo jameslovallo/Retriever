@@ -278,7 +278,7 @@ fun formatStorageCompactGb(storage: StorageVolumeInfo): String? {
     val resolvedUsed = used ?: free?.let { (total - it).coerceAtLeast(0L) } ?: return null
     val usedGb = kotlin.math.round(resolvedUsed.toDouble() / BYTES_PER_GB).toLong()
     val totalGb = kotlin.math.round(total.toDouble() / BYTES_PER_GB).toLong()
-    return "${usedGb}/${totalGb}GB"
+    return "${usedGb}/${totalGb} GB"
 }
 
 fun formatStorageUsageLine(storage: StorageVolumeInfo): String {

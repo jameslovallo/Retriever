@@ -120,7 +120,7 @@ class ExampleUnitTest {
       freeBytes = (86.4 * gib).toLong(),
       totalBytes = 128L * gib
     )
-    assertEquals("42/128GB", formatStorageCompactGb(rounded))
+    assertEquals("42/128 GB", formatStorageCompactGb(rounded))
 
     val fromUsedAndFree = StorageVolumeInfo(
       id = "drive",
@@ -130,7 +130,7 @@ class ExampleUnitTest {
       freeBytes = (85.6 * gib).toLong(),
       totalBytes = null
     )
-    assertEquals("14/100GB", formatStorageCompactGb(fromUsedAndFree))
+    assertEquals("14/100 GB", formatStorageCompactGb(fromUsedAndFree))
 
     val unlinkedSaf = StorageVolumeInfo(
       id = "drive_saf",
