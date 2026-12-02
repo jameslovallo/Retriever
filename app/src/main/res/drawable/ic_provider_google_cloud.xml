@@ -1,8 +1,9 @@
-﻿<!-- Adapted from Pictogrammers Material Design Icons: https://raw.githubusercontent.com/Templarian/MaterialDesign/master/svg/google-cloud.svg -->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Lawnicons: https://raw.githubusercontent.com/LawnchairLauncher/lawnicons/0fc2ec66bb734cc352f3ef2f7fd36b20c1ee9cb7/svgs/google_cloud.svg; adapted as a VectorDrawable for Rover. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path android:fillColor="#FF000000" android:pathData="M23 14.75C23 18.2 20.2 21 16.75 21H7.25C3.8 21 1 18.2 1 14.75C1 12.61 2.08 10.72 3.71 9.6C4.58 5.82 7.96 3 12 3C16.04 3 19.42 5.82 20.29 9.6C21.93 10.72 23 12.61 23 14.75M16.63 17C17.94 17 19 15.94 19 14.63C19 13.35 18 12.3 16.72 12.25L16.75 11.75C16.75 9.13 14.62 7 12 7C10.58 7 9.3 7.62 8.43 8.61C9.93 8.9 11.23 9.72 12.14 10.86L9.5 13.5C9.08 12.77 8.29 12.25 7.38 12.25C6.06 12.25 5 13.31 5 14.63C5 15.9 6 16.93 7.25 17V17H16.63Z" />
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M57 145h81M87.31 92.5a35 35 0 0 0-39.392-16.301M57 145a34.999 34.999 0 0 1-9.082-68.801M138 145a31.996 31.996 0 0 0 8.091-62.96 52 52 0 0 0-98.173-5.841" />
 </vector>

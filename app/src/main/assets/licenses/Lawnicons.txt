@@ -1,0 +1,8 @@
+Lawnicons
+Source: https://github.com/LawnchairLauncher/lawnicons
+Revision: 0fc2ec66bb734cc352f3ef2f7fd36b20c1ee9cb7
+License: Apache License 2.0
+
+The selected SVG icons were converted to Android VectorDrawable resources for
+Rover. Each converted resource retains its Lawnicons source path and conversion
+notice. See Apache-2.0.txt for the license text.

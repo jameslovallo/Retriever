@@ -1,8 +1,10 @@
-﻿<!-- Adapted from Pictogrammers Material Design Icons: https://raw.githubusercontent.com/Templarian/MaterialDesign/master/svg/google-drive.svg -->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Lawnicons: https://raw.githubusercontent.com/LawnchairLauncher/lawnicons/0fc2ec66bb734cc352f3ef2f7fd36b20c1ee9cb7/svgs/google_drive.svg; adapted as a VectorDrawable for Rover. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path android:fillColor="#FF000000" android:pathData="M7.71,3.5L1.15,15L4.58,21L11.13,9.5M9.73,15L6.3,21H19.42L22.85,15M22.28,14L15.42,2H8.58L8.57,2L15.43,14H22.28Z" />
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M70.693 40.63c11.339-19.507 39.275-19.507 50.614 0l44.613 76.752C177.399 137.131 163.293 162 140.612 162H51.388c-22.681 0-36.787-24.869-25.308-44.618z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M44 90h79.749m0 0-27.745 48.055M123.75 90l12.413-21.5M108.674 160l-12.67-21.945L68.26 90" />
 </vector>

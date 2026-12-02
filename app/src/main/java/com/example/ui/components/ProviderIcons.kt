@@ -13,7 +13,6 @@ import com.example.model.RcloneProvider
 
 @DrawableRes
 fun providerIconResource(providerId: String): Int? = when (providerId.lowercase()) {
-    "s3" -> R.drawable.ic_provider_aws
     "box" -> R.drawable.ic_provider_box
     "dropbox" -> R.drawable.ic_provider_dropbox
     "iclouddrive" -> R.drawable.ic_provider_icloud
@@ -21,6 +20,18 @@ fun providerIconResource(providerId: String): Int? = when (providerId.lowercase(
     "drive" -> R.drawable.ic_provider_google_drive
     "azureblob", "azurefiles" -> R.drawable.ic_provider_azure
     "onedrive" -> R.drawable.ic_provider_onedrive
+    "pcloud" -> R.drawable.ic_provider_pcloud
+    "mega" -> R.drawable.ic_provider_mega
+    "protondrive" -> R.drawable.ic_provider_proton_drive
+    "google photos" -> R.drawable.ic_provider_google_photos
+    "koofr" -> R.drawable.ic_provider_koofr
+    "yandex" -> R.drawable.ic_provider_yandex_disk
+    "jottacloud" -> R.drawable.ic_provider_jottacloud
+    "mailru" -> R.drawable.ic_provider_mailru
+    "pikpak" -> R.drawable.ic_provider_pikpak
+    "linkbox" -> R.drawable.ic_provider_linkbox
+    "oracleobjectstorage" -> R.drawable.ic_provider_oracle_cloud
+    "webdav" -> R.drawable.ic_provider_nextcloud
     else -> null
 }
 

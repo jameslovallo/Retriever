@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Lawnicons: https://raw.githubusercontent.com/LawnchairLauncher/lawnicons/0fc2ec66bb734cc352f3ef2f7fd36b20c1ee9cb7/svgs/koofr.svg; adapted as a VectorDrawable for Rover. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M96 147v20m0-116v24m-36 36H25m142 0h-35m-38.74 22.223A36 36 0 0 1 96 147a36 36 0 0 1 36-36 36 36 0 0 1-36-36 36 36 0 0 1-36 36 36 36 0 0 1 33.26 22.223" />
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M167 161V59a6 6 0 0 0-6-6h-25a6 6 0 0 1-6-6V37c0-6.627-5.373-12-12-12H74c-6.627 0-12 5.373-12 12v10a6 6 0 0 1-6 6H31a6 6 0 0 0-6 6v102a6 6 0 0 0 6 6h130a6 6 0 0 0 6-6" />
+</vector>

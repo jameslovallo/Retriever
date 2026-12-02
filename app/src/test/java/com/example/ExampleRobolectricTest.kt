@@ -96,7 +96,6 @@ class ExampleRobolectricTest {
         )
 
         val brandedProviderIds = listOf(
-            "s3",
             "box",
             "dropbox",
             "iclouddrive",
@@ -104,15 +103,28 @@ class ExampleRobolectricTest {
             "drive",
             "azureblob",
             "azurefiles",
-            "onedrive"
+            "onedrive",
+            "pcloud",
+            "mega",
+            "protondrive",
+            "google photos",
+            "koofr",
+            "yandex",
+            "jottacloud",
+            "mailru",
+            "pikpak",
+            "linkbox",
+            "oracleobjectstorage",
+            "webdav"
         )
         val iconResources = brandedProviderIds.map(::providerIconResource)
-        assertEquals(9, iconResources.count { it != null })
+        assertEquals(20, iconResources.count { it != null })
         val distinctIconResources = iconResources.filterNotNull().distinct()
-        assertEquals(8, distinctIconResources.size)
+        assertEquals(19, distinctIconResources.size)
         val context = ApplicationProvider.getApplicationContext<Context>()
         distinctIconResources.forEach { assertNotNull(context.getDrawable(it)) }
-        assertNull(providerIconResource("mega"))
+        assertNull(providerIconResource("s3"))
+        assertNull(providerIconResource("oss"))
     }
 
     @Test

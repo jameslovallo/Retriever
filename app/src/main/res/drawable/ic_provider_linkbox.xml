@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Lawnicons: https://raw.githubusercontent.com/LawnchairLauncher/lawnicons/0fc2ec66bb734cc352f3ef2f7fd36b20c1ee9cb7/svgs/linkbox.svg; adapted as a VectorDrawable for Rover. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M70 48h52M84 82h24m-24 28h24m-38 34h52M70 48a48 48 0 0 0 0 96m52 0a48 48 0 0 0 0-96" />
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M108 110c3.713 0 7.274-1.475 9.899-4.101A14 14 0 0 0 108 82m-24 0a14 14 0 0 0 0 28" />
+</vector>

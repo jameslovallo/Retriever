@@ -1,8 +1,9 @@
-﻿<!-- Adapted from Pictogrammers Material Design Icons: https://raw.githubusercontent.com/Templarian/MaterialDesign/master/svg/dropbox.svg -->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Lawnicons: https://raw.githubusercontent.com/LawnchairLauncher/lawnicons/0fc2ec66bb734cc352f3ef2f7fd36b20c1ee9cb7/svgs/dropbox.svg; adapted as a VectorDrawable for Rover. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path android:fillColor="#FF000000" android:pathData="M3 6.2L8 9.39L13 6.2L8 3L3 6.2M13 6.2L18 9.39L23 6.2L18 3L13 6.2M3 12.55L8 15.74L13 12.55L8 9.35L3 12.55M18 9.35L13 12.55L18 15.74L23 12.55L18 9.35M8.03 16.8L13.04 20L18.04 16.8L13.04 13.61L8.03 16.8Z" />
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M52.36 78.645 22 54.292 65.7 26l30.36 25.513m-43.7 27.132 43.7-27.132m-43.7 27.132 43.7 26.913-30.36 21.514L22 98.54zm43.7-27.132L126.77 26 170 54.292l-29.9 24.473zm-43.23 68.541v22.853L96.53 169l43.57-26.213v-22.733m-44.04-14.386 30.71 21.514L170 98.9l-30.02-20.125z" />
 </vector>
