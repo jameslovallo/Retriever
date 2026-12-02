@@ -124,9 +124,9 @@ class ExampleRobolectricTest {
 
         org.robolectric.shadows.ShadowStatFs.registerStats(
             app.fileBrowserRepository.localEngine.getInternalRoot(),
-            1000,
-            250,
-            250
+            33_554_432,
+            8_388_608,
+            8_388_608
         )
 
         try {
@@ -154,6 +154,9 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
                 composeRule.onNodeWithTag("shortcut_card_videos").assertIsDisplayed()
                 composeRule.onNodeWithTag("storage_card_internal", useUnmergedTree = true).assertIsDisplayed()
+                composeRule.onNodeWithTag("storage_usage_internal", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .assertTextEquals("96/128GB")
                 composeRule.onNodeWithTag("storage_progress_internal", useUnmergedTree = true)
                     .assertIsDisplayed()
                     .assert(
@@ -692,7 +695,7 @@ class ExampleRobolectricTest {
         val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
         val testFolder = File(internalRoot, "RoverTreeFolder_${System.currentTimeMillis()}").apply { mkdirs() }
 
-        org.robolectric.shadows.ShadowStatFs.registerStats(internalRoot, 1000, 250, 250)
+        org.robolectric.shadows.ShadowStatFs.registerStats(internalRoot, 33_554_432, 8_388_608, 8_388_608)
 
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -705,6 +708,9 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_storage_card_internal").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_storage_usage_internal", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .assertTextEquals("96/128GB")
                 composeRule.onNodeWithTag("drawer_storage_progress_internal", useUnmergedTree = true)
                     .assertIsDisplayed()
                     .assert(

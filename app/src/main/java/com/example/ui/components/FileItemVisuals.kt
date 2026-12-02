@@ -255,6 +255,8 @@ fun formatCompactMeta(entry: BrowserEntry): String {
     }
 }
 
+private const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
+
 fun computeStorageUsageFraction(storage: StorageVolumeInfo): Float? {
     if (!storage.isLinkedSaf) return null
     val used = storage.usedBytes?.coerceAtLeast(0L)
@@ -264,6 +266,19 @@ fun computeStorageUsageFraction(storage: StorageVolumeInfo): Float? {
     if (total == null || total <= 0L) return null
     val resolvedUsed = used ?: free?.let { (total - it).coerceAtLeast(0L) } ?: return null
     return (resolvedUsed.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+}
+
+fun formatStorageCompactGb(storage: StorageVolumeInfo): String? {
+    if (!storage.isLinkedSaf) return null
+    val used = storage.usedBytes?.coerceAtLeast(0L)
+    val free = storage.freeBytes?.coerceAtLeast(0L)
+    val total = storage.totalBytes?.takeIf { it > 0L }
+        ?: if (used != null && free != null && (used + free) > 0L) used + free else null
+    if (total == null || total <= 0L) return null
+    val resolvedUsed = used ?: free?.let { (total - it).coerceAtLeast(0L) } ?: return null
+    val usedGb = kotlin.math.round(resolvedUsed.toDouble() / BYTES_PER_GB).toLong()
+    val totalGb = kotlin.math.round(total.toDouble() / BYTES_PER_GB).toLong()
+    return "${usedGb}/${totalGb}GB"
 }
 
 fun formatStorageUsageLine(storage: StorageVolumeInfo): String {

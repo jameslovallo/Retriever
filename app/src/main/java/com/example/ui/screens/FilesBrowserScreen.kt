@@ -154,6 +154,7 @@ import com.example.ui.components.SelectionActionsSheet
 import com.example.ui.components.ShortcutCustomizeSheet
 import com.example.ui.components.StorageIcon
 import com.example.ui.components.computeStorageUsageFraction
+import com.example.ui.components.formatStorageCompactGb
 import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
@@ -1022,6 +1023,7 @@ private fun HomeNavigationContent(
                     currentLocation.storage.id == storage.id
                 val usageLine = formatStorageUsageLine(storage)
                 val usageFraction = computeStorageUsageFraction(storage)
+                val usageCompactGb = formatStorageCompactGb(storage)
 
                 item(key = "storage:${storage.id}", span = { GridItemSpan(favoritesColumns) }) {
                     HomeSectionCard(
@@ -1030,8 +1032,10 @@ private fun HomeNavigationContent(
                         label = storage.name,
                         subtitle = if (usageFraction == null) usageLine else null,
                         usageFraction = usageFraction,
+                        usageCompactText = usageCompactGb,
                         usageDescription = usageLine,
                         progressTag = "${tagPrefix}storage_progress_${storage.id}",
+                        usageTextTag = "${tagPrefix}storage_usage_${storage.id}",
                         isActive = isActive,
                         onClick = { onStorageClick(storage) },
                         onLongClick = if (storage.kind == StorageKind.REMOTE || storage.kind == StorageKind.SAF_TREE) {
@@ -1076,8 +1080,10 @@ private fun HomeSectionCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     usageFraction: Float? = null,
+    usageCompactText: String? = null,
     usageDescription: String? = null,
     progressTag: String? = null,
+    usageTextTag: String? = null,
     onLongClick: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
@@ -1134,29 +1140,50 @@ private fun HomeSectionCard(
                     }
                 }
             }
+            val clampedFraction = usageFraction?.coerceIn(0f, 1f)
+            val meterColor = when {
+                clampedFraction != null && clampedFraction >= 0.9f ->
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.62f)
+                isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+            }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(if (usageFraction != null) 5.dp else 0.dp)
+                verticalArrangement = Arrangement.spacedBy(if (clampedFraction != null) 5.dp else 0.dp)
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isActive) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (usageFraction != null) {
-                    val clampedFraction = usageFraction.coerceIn(0f, 1f)
-                    val meterColor = when {
-                        clampedFraction >= 0.9f -> MaterialTheme.colorScheme.error.copy(alpha = 0.62f)
-                        isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .alignByBaseline()
+                    )
+                    if (usageCompactText != null) {
+                        Text(
+                            text = usageCompactText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = meterColor,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .alignByBaseline()
+                                .then(if (usageTextTag != null) Modifier.testTag(usageTextTag) else Modifier)
+                        )
                     }
+                }
+                if (clampedFraction != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.ui.components.computeStorageUsageFraction
+import com.example.ui.components.formatStorageCompactGb
 import com.example.ui.computeNavigationDrawerState
 import com.example.ui.screens.shouldUsePersistentSidebar
 import org.junit.Assert.*
@@ -99,5 +100,39 @@ class ExampleUnitTest {
       kind = StorageKind.REMOTE
     )
     assertNull(computeStorageUsageFraction(unknown))
+  }
+
+  @Test
+  fun formatStorageCompactGbRoundsUsedAndTotalToWholeNumbers() {
+    val gib = 1024L * 1024L * 1024L
+    val rounded = StorageVolumeInfo(
+      id = "internal",
+      name = "Internal storage",
+      kind = StorageKind.INTERNAL,
+      usedBytes = (41.6 * gib).toLong(),
+      freeBytes = (86.4 * gib).toLong(),
+      totalBytes = 128L * gib
+    )
+    assertEquals("42/128GB", formatStorageCompactGb(rounded))
+
+    val fromUsedAndFree = StorageVolumeInfo(
+      id = "drive",
+      name = "Drive",
+      kind = StorageKind.REMOTE,
+      usedBytes = (14.4 * gib).toLong(),
+      freeBytes = (85.6 * gib).toLong(),
+      totalBytes = null
+    )
+    assertEquals("14/100GB", formatStorageCompactGb(fromUsedAndFree))
+
+    val unlinkedSaf = StorageVolumeInfo(
+      id = "drive_saf",
+      name = "Google Drive (SAF)",
+      kind = StorageKind.SAF_TREE,
+      isLinkedSaf = false,
+      usedBytes = 10L * gib,
+      totalBytes = 15L * gib
+    )
+    assertNull(formatStorageCompactGb(unlinkedSaf))
   }
 }
