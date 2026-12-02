@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.ui.components.computeStorageUsageFraction
+import com.example.ui.computeNavigationDrawerState
 import com.example.ui.screens.shouldUsePersistentSidebar
 import org.junit.Assert.*
 import org.junit.Test
@@ -27,6 +28,37 @@ class ExampleUnitTest {
     assertFalse(shouldUsePersistentSidebar(840.dp, 499.dp))
     assertFalse(shouldUsePersistentSidebar(1200.dp, 1600.dp))
     assertFalse(shouldUsePersistentSidebar(900.dp, 400.dp))
+  }
+
+  @Test
+  fun globalDrawerStateFlagsReflectWindowSizeOrientationAndModalVisibility() {
+    val phonePortrait = computeNavigationDrawerState(400.dp, 900.dp)
+    assertFalse(phonePortrait.isDrawerOpen)
+    assertFalse(phonePortrait.isModalDrawerOpen)
+    assertFalse(phonePortrait.isDrawerOpenByDefaultInLandscape)
+    assertFalse(phonePortrait.isDrawerPinnedNextToFiles)
+    assertFalse(phonePortrait.isLandscapeWindow)
+
+    val phoneLandscape = computeNavigationDrawerState(900.dp, 400.dp)
+    assertFalse(phoneLandscape.isDrawerOpen)
+    assertFalse(phoneLandscape.isModalDrawerOpen)
+    assertFalse(phoneLandscape.isDrawerOpenByDefaultInLandscape)
+    assertFalse(phoneLandscape.isDrawerPinnedNextToFiles)
+    assertTrue(phoneLandscape.isLandscapeWindow)
+
+    val phoneLandscapeOpened = computeNavigationDrawerState(900.dp, 400.dp, isModalDrawerOpen = true)
+    assertTrue(phoneLandscapeOpened.isDrawerOpen)
+    assertTrue(phoneLandscapeOpened.isModalDrawerOpen)
+    assertFalse(phoneLandscapeOpened.isDrawerOpenByDefaultInLandscape)
+    assertFalse(phoneLandscapeOpened.isDrawerPinnedNextToFiles)
+    assertTrue(phoneLandscapeOpened.isLandscapeWindow)
+
+    val tabletLandscape = computeNavigationDrawerState(1024.dp, 600.dp, isModalDrawerOpen = true)
+    assertTrue(tabletLandscape.isDrawerOpen)
+    assertFalse(tabletLandscape.isModalDrawerOpen)
+    assertTrue(tabletLandscape.isDrawerOpenByDefaultInLandscape)
+    assertTrue(tabletLandscape.isDrawerPinnedNextToFiles)
+    assertTrue(tabletLandscape.isLandscapeWindow)
   }
 
   @Test

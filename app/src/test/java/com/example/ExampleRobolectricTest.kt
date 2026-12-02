@@ -727,11 +727,28 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("action_rename").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("action_delete").performScrollTo().assertIsDisplayed()
 
-                // Toggle favorite to close the sheet naturally and trigger global search from sidebar
+                // Toggle favorite to close the sheet naturally; tapping Files header returns to internal storage root (not Home grid)
                 composeRule.onNodeWithTag("action_favorite").performScrollTo().performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("drawer_files_header_title").performClick()
-                composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("drawer_breadcrumb_tree").fetchSemanticsNodes().isEmpty() &&
+                        composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().size >= 2
+                }
+                composeRule.onNodeWithTag("files_home_view").assertDoesNotExist()
+                assertTrue(composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().size >= 2)
+
+                // Opening a category then tapping Files header also replaces Home with internal storage root
+                composeRule.onNodeWithTag("drawer_shortcut_card_documents").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().size == 1
+                }
+                composeRule.onNodeWithTag("drawer_files_header_title").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().size >= 2
+                }
+                composeRule.onNodeWithTag("files_home_view").assertDoesNotExist()
+
                 composeRule.onNodeWithTag("drawer_search_button").performClick()
                 composeRule.waitUntil(timeoutMillis = 2_000) {
                     composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()

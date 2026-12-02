@@ -144,6 +144,7 @@ import com.example.model.ShortcutType
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.ui.FileBrowserState
+import com.example.ui.computeNavigationDrawerState
 import com.example.ui.components.BatchRenameSheet
 import com.example.ui.components.FileSortModalSheet
 import com.example.ui.components.FileThumbnailBox
@@ -185,7 +186,7 @@ private sealed interface SearchDisplayItem {
 }
 
 internal fun shouldUsePersistentSidebar(maxWidth: Dp, maxHeight: Dp): Boolean =
-    maxWidth > maxHeight && maxWidth >= 840.dp && maxHeight >= 520.dp
+    computeNavigationDrawerState(maxWidth, maxHeight).isDrawerPinnedNextToFiles
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -226,14 +227,17 @@ fun FilesBrowserScreen(
     onOpenRemotesClick: () -> Unit,
     onToggleSearchActive: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onEnsureDefaultSplitStorage: () -> Unit,
-    modifier: Modifier = Modifier,
-    isPersistentSidebar: Boolean
+    onOpenModalDrawer: () -> Unit,
+    onCloseModalDrawer: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val drawerState = state.drawerState
     val isHome = state.location is BrowserLocation.Home
-    var isModalDrawerOpen by remember(isPersistentSidebar, isHome, state.isSearchActive) {
-        mutableStateOf(false)
-    }
+    val isAtPinnedInternalRoot = drawerState.isDrawerPinnedNextToFiles &&
+        !state.isSearchActive &&
+        state.location is BrowserLocation.Directory &&
+        state.location.storage.kind == StorageKind.INTERNAL &&
+        state.location.relativePath.trim('/').isEmpty()
 
     var showSortSheet by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -246,24 +250,14 @@ fun FilesBrowserScreen(
     var transferTargets by remember { mutableStateOf<Pair<List<BrowserEntry>, Boolean>?>(null) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        LaunchedEffect(isPersistentSidebar) {
-            if (isPersistentSidebar) {
-                onEnsureDefaultSplitStorage()
-            }
-        }
-
-        LaunchedEffect(isHome, isPersistentSidebar, maxWidth, maxHeight) {
-            isModalDrawerOpen = false
-        }
-
         BackHandler(
-            enabled = (!isPersistentSidebar && isModalDrawerOpen) ||
+            enabled = (!drawerState.isDrawerPinnedNextToFiles && drawerState.isModalDrawerOpen) ||
                 state.selectedIds.isNotEmpty() ||
                 state.isSearchActive ||
-                !isHome
+                (!isHome && !isAtPinnedInternalRoot)
         ) {
             when {
-                !isPersistentSidebar && isModalDrawerOpen -> isModalDrawerOpen = false
+                !drawerState.isDrawerPinnedNextToFiles && drawerState.isModalDrawerOpen -> onCloseModalDrawer()
                 state.selectedIds.isNotEmpty() -> onClearSelection()
                 state.isSearchActive -> onToggleSearchActive(false)
                 else -> onNavigateUp()
@@ -284,9 +278,9 @@ fun FilesBrowserScreen(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer
                         ),
                         navigationIcon = {
-                            if (!isPersistentSidebar && !isHome && !state.isSearchActive) {
+                            if (!drawerState.isDrawerPinnedNextToFiles && !isHome && !state.isSearchActive) {
                                 IconButton(
-                                    onClick = { isModalDrawerOpen = true },
+                                    onClick = onOpenModalDrawer,
                                     modifier = Modifier.testTag("drawer_menu_button")
                                 ) {
                                     Icon(
@@ -297,7 +291,7 @@ fun FilesBrowserScreen(
                             }
                         },
                         title = {
-                            if (!isPersistentSidebar && state.isSearchActive) {
+                            if (!drawerState.isDrawerPinnedNextToFiles && state.isSearchActive) {
                                 InlineSearchInput(
                                     query = state.searchQuery,
                                     onQueryChange = onSearchQueryChange,
@@ -311,7 +305,7 @@ fun FilesBrowserScreen(
                                     state.isSearchActive && state.searchQuery.isNotBlank() ->
                                         state.searchQuery.trim()
                                     state.isSearchActive -> stringResource(R.string.search_files_hint)
-                                    isHome && isPersistentSidebar -> stringResource(R.string.tab_files_label)
+                                    isHome && drawerState.isDrawerPinnedNextToFiles -> stringResource(R.string.tab_files_label)
                                     else -> state.title
                                 }
                                 Text(
@@ -349,7 +343,7 @@ fun FilesBrowserScreen(
                                         contentDescription = "Close search"
                                     )
                                 }
-                            } else if (isHome && !isPersistentSidebar) {
+                            } else if (isHome && !drawerState.isDrawerPinnedNextToFiles) {
                                 IconButton(
                                     onClick = { onToggleSearchActive(true) },
                                     modifier = Modifier.testTag("home_search_button")
@@ -543,7 +537,7 @@ fun FilesBrowserScreen(
             }
         }
 
-        if (isPersistentSidebar) {
+        if (drawerState.isDrawerPinnedNextToFiles) {
             Row(modifier = Modifier.fillMaxSize()) {
                 PermanentDrawerSheet(
                     drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -591,7 +585,7 @@ fun FilesBrowserScreen(
                 browserScaffold(Modifier.fillMaxSize())
 
                 AnimatedVisibility(
-                    visible = isModalDrawerOpen,
+                    visible = drawerState.isModalDrawerOpen,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
@@ -602,7 +596,7 @@ fun FilesBrowserScreen(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { isModalDrawerOpen = false }
+                                onClick = onCloseModalDrawer
                             )
                             .semantics {
                                 contentDescription = "Close navigation menu"
@@ -611,13 +605,13 @@ fun FilesBrowserScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = isModalDrawerOpen,
+                    visible = drawerState.isModalDrawerOpen,
                     enter = slideInHorizontally(initialOffsetX = { -it }),
                     exit = slideOutHorizontally(targetOffsetX = { -it })
                 ) {
                     var dragOffsetX by remember { mutableFloatStateOf(0f) }
-                    LaunchedEffect(isModalDrawerOpen) {
-                        if (!isModalDrawerOpen) {
+                    LaunchedEffect(drawerState.isModalDrawerOpen) {
+                        if (!drawerState.isModalDrawerOpen) {
                             dragOffsetX = 0f
                         }
                     }
@@ -635,7 +629,7 @@ fun FilesBrowserScreen(
                                 },
                                 onDragStopped = { velocity ->
                                     if (dragOffsetX < -120f || velocity < -600f) {
-                                        isModalDrawerOpen = false
+                                        onCloseModalDrawer()
                                     }
                                     dragOffsetX = 0f
                                 }
@@ -653,27 +647,27 @@ fun FilesBrowserScreen(
                             showHeader = true,
                             showBreadcrumbs = !state.isSearchActive,
                             onShortcutClick = { shortcut ->
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onOpenCategory(shortcut)
                             },
                             onPinnedFavoriteClick = { fav ->
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onOpenPinnedFavorite(fav)
                             },
                             onStorageClick = { storage ->
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onOpenStorage(storage)
                             },
                             onOpenHome = {
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onOpenHome()
                             },
                             onStorageLongPress = { storage ->
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onStorageLongPress(storage)
                             },
                             onBreadcrumbClick = { storage, rel, trail ->
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onOpenBreadcrumbDirectory(storage, rel, trail)
                             },
                             onBreadcrumbLongPress = { entry ->
@@ -681,11 +675,11 @@ fun FilesBrowserScreen(
                             },
                             onCustomizeFavoritesClick = { showCustomizeSheet = true },
                             onEditRemotesClick = {
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onOpenRemotesClick()
                             },
                             onToggleSearchActive = { active ->
-                                isModalDrawerOpen = false
+                                onCloseModalDrawer()
                                 onToggleSearchActive(active)
                             },
                             onSearchQueryChange = onSearchQueryChange,

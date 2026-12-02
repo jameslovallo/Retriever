@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -130,7 +131,9 @@ fun RoverHomeScreen(
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onToggleGlobalSearchActive: (Boolean) -> Unit,
     onGlobalSearchQueryChange: (String) -> Unit,
-    onEnsureDefaultSplitStorage: () -> Unit,
+    onUpdateDrawerWindowLayout: (Dp, Dp) -> Unit,
+    onOpenModalDrawer: () -> Unit,
+    onCloseModalDrawer: () -> Unit,
     onBrowseRemoteVolume: (MountedRemote) -> Unit,
     onRequestLinkGoogleDriveSaf: (String?) -> Unit,
     onUnlinkGoogleDriveSaf: () -> Unit,
@@ -294,7 +297,9 @@ fun RoverHomeScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isPersistentSidebar = shouldUsePersistentSidebar(maxWidth, maxHeight)
+        LaunchedEffect(maxWidth, maxHeight) {
+            onUpdateDrawerWindowLayout(maxWidth, maxHeight)
+        }
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -349,11 +354,14 @@ fun RoverHomeScreen(
                     }
                 },
                 loadFolderChildren = loadFolderChildren,
-                onOpenRemotesClick = { showRemotesSheet = true },
+                onOpenRemotesClick = {
+                    onCloseModalDrawer()
+                    showRemotesSheet = true
+                },
                 onToggleSearchActive = onToggleGlobalSearchActive,
                 onSearchQueryChange = onGlobalSearchQueryChange,
-                onEnsureDefaultSplitStorage = onEnsureDefaultSplitStorage,
-                isPersistentSidebar = isPersistentSidebar,
+                onOpenModalDrawer = onOpenModalDrawer,
+                onCloseModalDrawer = onCloseModalDrawer,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)

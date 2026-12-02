@@ -190,7 +190,9 @@ class MainActivity : ComponentActivity() {
                             loadFolderChildren = viewModel::loadFolderPickerChildren,
                             onToggleGlobalSearchActive = viewModel::setGlobalSearchActive,
                             onGlobalSearchQueryChange = viewModel::onGlobalSearchQueryChanged,
-                            onEnsureDefaultSplitStorage = viewModel::ensureDefaultSplitStorage,
+                            onUpdateDrawerWindowLayout = viewModel::updateDrawerWindowLayout,
+                            onOpenModalDrawer = viewModel::openModalDrawer,
+                            onCloseModalDrawer = viewModel::closeModalDrawer,
                             onBrowseRemoteVolume = viewModel::openRemoteVolume,
                             onRequestLinkGoogleDriveSaf = { authority ->
                                 safTreeLauncher.launch(com.example.files.SafDriveBridge.initialPickerUri(authority))

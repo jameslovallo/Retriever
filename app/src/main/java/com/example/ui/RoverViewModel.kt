@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.RoverApplication
@@ -70,8 +72,43 @@ data class AuthFlowState(
     val mountedSuccessVolume: MountedRemote? = null
 )
 
+/**
+ * Global state describing the navigation drawer's layout mode, default landscape behavior,
+ * and current visibility.
+ */
+data class NavigationDrawerState(
+    /** True when the navigation drawer UI is visible (either pinned beside files or open as a modal). */
+    val isDrawerOpen: Boolean = false,
+    /** True when the temporary modal drawer overlay is open on a non-pinned layout. */
+    val isModalDrawerOpen: Boolean = false,
+    /** True when the drawer is configured to open automatically by default in landscape. */
+    val isDrawerOpenByDefaultInLandscape: Boolean = false,
+    /** True when the drawer is pinned side-by-side next to the files pane (large landscape windows). */
+    val isDrawerPinnedNextToFiles: Boolean = false,
+    /** True when the current window dimensions represent a landscape layout. */
+    val isLandscapeWindow: Boolean = false
+)
+
+internal fun computeNavigationDrawerState(
+    windowWidthDp: Dp,
+    windowHeightDp: Dp,
+    isModalDrawerOpen: Boolean = false
+): NavigationDrawerState {
+    val isLandscape = windowWidthDp > windowHeightDp
+    val isPinnedNextToFiles = isLandscape && windowWidthDp >= 840.dp && windowHeightDp >= 520.dp
+    val effectiveModalOpen = if (isPinnedNextToFiles) false else isModalDrawerOpen
+    return NavigationDrawerState(
+        isDrawerOpen = isPinnedNextToFiles || effectiveModalOpen,
+        isModalDrawerOpen = effectiveModalOpen,
+        isDrawerOpenByDefaultInLandscape = isPinnedNextToFiles,
+        isDrawerPinnedNextToFiles = isPinnedNextToFiles,
+        isLandscapeWindow = isLandscape
+    )
+}
+
 data class FileBrowserState(
     val location: BrowserLocation = BrowserLocation.Home,
+    val drawerState: NavigationDrawerState = NavigationDrawerState(),
     val shortcuts: List<ShortcutType> = ShortcutType.DEFAULT_SHORTCUTS,
     val pinnedFavorites: List<PinnedFavorite> = emptyList(),
     val storages: List<StorageVolumeInfo> = emptyList(),
@@ -149,6 +186,7 @@ data class RoverUiState(
     val viewer: FileViewerState? = null,
     val pendingApkEntry: BrowserEntry? = null,
     val statusMessage: String? = null,
+    val drawerState: NavigationDrawerState = NavigationDrawerState(),
     val browser: FileBrowserState = FileBrowserState()
 )
 
@@ -171,6 +209,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _googleDriveSaf = MutableStateFlow(SafDriveBridge.detectGoogleDriveSaf(application))
 
     private val _location = MutableStateFlow<BrowserLocation>(BrowserLocation.Home)
+    private val _drawerState = MutableStateFlow(NavigationDrawerState())
     private val _entries = MutableStateFlow<List<BrowserEntry>>(emptyList())
     private val _isLoadingEntries = MutableStateFlow(false)
     private val _showHidden = MutableStateFlow(false)
@@ -226,8 +265,9 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         browserCoreFlow,
         browserOptionsFlow,
         combine(_selectedIds, _isFileBusy) { sel, busy -> sel to busy },
-        globalSearchUiFlow
-    ) { core, opts, selBusy, searchTuple ->
+        globalSearchUiFlow,
+        _drawerState
+    ) { core, opts, selBusy, searchTuple, drawer ->
         val (loc, shortcuts, pinned) = core.first
         val (storages, safStatus, entriesLoading) = core.second
         val (entries, loading) = entriesLoading
@@ -237,6 +277,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val (groups, searching) = groupsSearching
         FileBrowserState(
             location = loc,
+            drawerState = drawer,
             shortcuts = shortcuts,
             pinnedFavorites = pinned,
             storages = storages,
@@ -285,6 +326,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             viewer = viewer,
             pendingApkEntry = apkEntry,
             statusMessage = msg,
+            drawerState = browser.drawerState,
             browser = browser
         )
     }.stateIn(
@@ -350,16 +392,74 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Navigation Drawer State Management ---
+
+    fun updateDrawerWindowLayout(windowWidthDp: Dp, windowHeightDp: Dp) {
+        val nextDrawerState = computeNavigationDrawerState(
+            windowWidthDp = windowWidthDp,
+            windowHeightDp = windowHeightDp,
+            isModalDrawerOpen = false
+        )
+        _drawerState.value = nextDrawerState
+        if (nextDrawerState.isDrawerPinnedNextToFiles &&
+            _location.value is BrowserLocation.Home &&
+            !_isGlobalSearchActive.value
+        ) {
+            openHome()
+        }
+    }
+
+    fun openModalDrawer() {
+        _drawerState.update { current ->
+            if (current.isDrawerPinnedNextToFiles) {
+                current.copy(isDrawerOpen = true, isModalDrawerOpen = false)
+            } else {
+                current.copy(isDrawerOpen = true, isModalDrawerOpen = true)
+            }
+        }
+    }
+
+    fun closeModalDrawer() {
+        _drawerState.update { current ->
+            current.copy(
+                isDrawerOpen = current.isDrawerPinnedNextToFiles,
+                isModalDrawerOpen = false
+            )
+        }
+    }
+
     // --- File Browser Navigation & Listing ---
 
+    /**
+     * Default home navigation action.
+     *
+     * When the drawer is pinned to the side in landscape ([NavigationDrawerState.isDrawerPinnedNextToFiles]),
+     * replaces showing the redundant Home screen with opening internal storage at its root directory.
+     */
     fun openHome() {
+        closeModalDrawer()
+        if (_drawerState.value.isDrawerPinnedNextToFiles) {
+            openInternalStorageRoot()
+            return
+        }
         clearGlobalSearchInternal()
         _selectedIds.value = emptySet()
         _location.value = BrowserLocation.Home
         _entries.value = emptyList()
     }
 
+    fun openInternalStorageRoot() {
+        val storages = uiState.value.browser.storages.ifEmpty {
+            fileBrowserRepository.listStorages(uiState.value.mountedRemotes, _googleDriveSaf.value)
+        }
+        val internal = storages.firstOrNull { it.kind == StorageKind.INTERNAL } ?: storages.firstOrNull()
+        if (internal != null) {
+            openStorage(internal)
+        }
+    }
+
     fun openCategory(shortcut: ShortcutType) {
+        closeModalDrawer()
         clearGlobalSearchInternal()
         _selectedIds.value = emptySet()
         val loc = BrowserLocation.Category(shortcut)
@@ -372,6 +472,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         relativePath: String = "",
         safTrail: List<Pair<String, String>> = emptyList()
     ) {
+        closeModalDrawer()
         clearGlobalSearchInternal()
         _selectedIds.value = emptySet()
         val loc = BrowserLocation.Directory(storage, relativePath.trim('/'), safTrail)
@@ -385,18 +486,6 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         safTrail: List<Pair<String, String>> = emptyList()
     ) {
         openStorage(storage, relativePath, safTrail)
-    }
-
-    fun ensureDefaultSplitStorage() {
-        if (_location.value is BrowserLocation.Home && !_isGlobalSearchActive.value) {
-            val storages = uiState.value.browser.storages.ifEmpty {
-                fileBrowserRepository.listStorages(uiState.value.mountedRemotes, _googleDriveSaf.value)
-            }
-            val internal = storages.firstOrNull { it.kind == StorageKind.INTERNAL } ?: storages.firstOrNull()
-            if (internal != null) {
-                openStorage(internal)
-            }
-        }
     }
 
     fun openStorageDirectoryById(
@@ -427,6 +516,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setGlobalSearchActive(active: Boolean) {
+        closeModalDrawer()
         if (active == _isGlobalSearchActive.value) return
         _selectedIds.value = emptySet()
         _isGlobalSearchActive.value = active
@@ -563,6 +653,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateUp(): Boolean {
+        if (_drawerState.value.isModalDrawerOpen && !_drawerState.value.isDrawerPinnedNextToFiles) {
+            closeModalDrawer()
+            return true
+        }
         if (_selectedIds.value.isNotEmpty()) {
             _selectedIds.value = emptySet()
             return true
@@ -586,16 +680,24 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                         val parentDoc = parentTrail.lastOrNull()?.first.orEmpty()
                         openStorage(loc.storage, parentDoc, parentTrail)
                     }
+                    true
                 } else {
                     val clean = loc.relativePath.trim('/')
                     if (clean.isEmpty()) {
-                        openHome()
+                        if (_drawerState.value.isDrawerPinnedNextToFiles &&
+                            loc.storage.kind == StorageKind.INTERNAL
+                        ) {
+                            false
+                        } else {
+                            openHome()
+                            true
+                        }
                     } else {
                         val parentRel = clean.substringBeforeLast('/', "")
                         openStorage(loc.storage, parentRel)
+                        true
                     }
                 }
-                true
             }
         }
     }
