@@ -1136,7 +1136,7 @@ private fun HomeSectionCard(
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(if (usageFraction != null) 6.dp else 0.dp)
+                verticalArrangement = Arrangement.spacedBy(if (usageFraction != null) 5.dp else 0.dp)
             ) {
                 Text(
                     text = label,
@@ -1152,12 +1152,17 @@ private fun HomeSectionCard(
                 )
                 if (usageFraction != null) {
                     val clampedFraction = usageFraction.coerceIn(0f, 1f)
+                    val meterColor = when {
+                        clampedFraction >= 0.9f -> MaterialTheme.colorScheme.error.copy(alpha = 0.62f)
+                        isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
+                            .height(3.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f))
                             .semantics {
                                 progressBarRangeInfo = ProgressBarRangeInfo(clampedFraction, 0f..1f)
                                 if (usageDescription != null) {
@@ -1171,13 +1176,7 @@ private fun HomeSectionCard(
                                 .fillMaxHeight()
                                 .fillMaxWidth(clampedFraction)
                                 .clip(CircleShape)
-                                .background(
-                                    if (clampedFraction >= 0.9f) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                )
+                                .background(meterColor)
                         )
                     }
                 } else if (subtitle != null) {
