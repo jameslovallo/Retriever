@@ -5,8 +5,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import com.example.model.BrowserEntry
 import com.example.model.BrowserLocation
+import com.example.model.HiddenItem
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
+import com.example.model.isSystemUtilityFileName
 import com.example.ui.components.calculateEdgeAutoScrollDeltaPx
 import com.example.ui.components.canDropEntriesIntoDirectory
 import com.example.ui.components.computeStorageUsageFraction
@@ -23,6 +25,38 @@ import org.junit.Test
  * See [testing documentation](http://d.android.com/tools/testing).
  */
 class ExampleUnitTest {
+  @Test
+  fun hiddenFolderHidesOnlyItsOwnStorageSubtree() {
+    val hiddenFolder = HiddenItem(
+      storageId = "remote:box",
+      storageKind = StorageKind.REMOTE,
+      path = "Photos/Private",
+      isDirectory = true
+    )
+
+    assertTrue(hiddenFolder.hides("remote:box", StorageKind.REMOTE, "Photos/Private"))
+    assertTrue(hiddenFolder.hides("remote:box", StorageKind.REMOTE, "Photos/Private/trip.jpg"))
+    assertFalse(hiddenFolder.hides("remote:box", StorageKind.REMOTE, "Photos/Private2/trip.jpg"))
+    assertFalse(hiddenFolder.hides("remote:drive", StorageKind.REMOTE, "Photos/Private/trip.jpg"))
+
+    val safFolder = hiddenFolder.copy(
+      storageId = "drive_saf",
+      storageKind = StorageKind.SAF_TREE,
+      path = "folder-document-id"
+    )
+    assertFalse(safFolder.hides("drive_saf", StorageKind.SAF_TREE, "folder-document-id-child"))
+  }
+
+  @Test
+  fun commonSystemUtilityFilesAreRecognizedRegardlessOfCase() {
+    assertTrue(isSystemUtilityFileName(".DS_Store", isDirectory = false))
+    assertTrue(isSystemUtilityFileName("desktop.INI", isDirectory = false))
+    assertTrue(isSystemUtilityFileName("Thumbs.db", isDirectory = false))
+    assertTrue(isSystemUtilityFileName("._photo.jpg", isDirectory = false))
+    assertFalse(isSystemUtilityFileName("desktop.ini", isDirectory = true))
+    assertFalse(isSystemUtilityFileName("desktop.ini.backup", isDirectory = false))
+  }
+
   @Test
   fun addition_isCorrect() {
     assertEquals(4, 2 + 2)

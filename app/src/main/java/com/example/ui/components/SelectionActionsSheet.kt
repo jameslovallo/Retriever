@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,7 +59,9 @@ import com.example.model.BrowserEntry
 fun SelectionActionsSheet(
     selectedEntries: List<BrowserEntry>,
     isSingleFavorited: Boolean,
+    isSingleHidden: Boolean,
     onToggleFavorite: () -> Unit,
+    onToggleHidden: () -> Unit,
     onShare: () -> Unit,
     onOpenWith: () -> Unit,
     onRenameSingle: () -> Unit,
@@ -150,6 +154,18 @@ fun SelectionActionsSheet(
                     onClick = {
                         onDismiss()
                         onToggleFavorite()
+                    }
+                )
+            }
+
+            if (single != null) {
+                ActionSheetRow(
+                    icon = if (isSingleHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    label = if (isSingleHidden) "Show item" else "Hide from view",
+                    testTag = "action_toggle_hidden",
+                    onClick = {
+                        onDismiss()
+                        onToggleHidden()
                     }
                 )
             }

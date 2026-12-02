@@ -228,6 +228,7 @@ fun FilesBrowserScreen(
     onRemovePinnedFavorite: (String) -> Unit,
     onToggleLocationFavorite: () -> Unit,
     onToggleEntryFavorite: (BrowserEntry) -> Unit,
+    onToggleEntryHidden: (BrowserEntry) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSetSelection: (Set<String>) -> Unit,
     onSelectAll: () -> Unit,
@@ -1065,7 +1066,9 @@ fun FilesBrowserScreen(
         SelectionActionsSheet(
             selectedEntries = activeActionEntries,
             isSingleFavorited = single?.let { state.isEntryFavorited(it) } == true,
+            isSingleHidden = single?.let { state.isEntryHidden(it) } == true,
             onToggleFavorite = { single?.let(onToggleEntryFavorite) },
+            onToggleHidden = { single?.let(onToggleEntryHidden) },
             onShare = { onShareEntries(activeActionEntries) },
             onOpenWith = { single?.let(onOpenSingleFile) },
             onRenameSingle = { renameTarget = single },

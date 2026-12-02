@@ -131,10 +131,11 @@ class FileBrowserRepository(
                         }
                 }
             }
-            if (raw.isEmpty()) null
+            val visibleRaw = raw.filterNot { it.isSystemUtilityFile }
+            if (visibleRaw.isEmpty()) null
             else SearchStorageGroup(
                 storage = storage,
-                entries = sortEntries(raw, sortConfig, foldersFirst = true)
+                entries = sortEntries(visibleRaw, sortConfig, foldersFirst = true)
             )
         }
     }
@@ -198,7 +199,7 @@ class FileBrowserRepository(
                 }
                 sortEntries(raw, sortConfig, foldersFirst = true)
             }
-        }
+        }.filterNot { it.isSystemUtilityFile }
     }
 
     private fun isHiddenPathOrName(name: String, path: String): Boolean {

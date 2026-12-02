@@ -34,10 +34,12 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.RoverPreferences
 import com.example.files.FileBrowserRepository
 import com.example.files.LocalStorageEngine
 import com.example.model.BrowserEntry
 import com.example.model.FileSortField
+import com.example.model.HiddenItem
 import com.example.model.RcloneProviderCatalog
 import com.example.model.RenameToken
 import com.example.model.ShortcutType
@@ -48,6 +50,7 @@ import com.example.rclone.LocalTunnelProxy
 import com.example.rclone.RcloneEngine
 import com.example.saf.RoverDocumentsProvider
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -125,6 +128,34 @@ class ExampleRobolectricTest {
         distinctIconResources.forEach { assertNotNull(context.getDrawable(it)) }
         assertNull(providerIconResource("s3"))
         assertNull(providerIconResource("oss"))
+    }
+
+    @Test
+    fun hiddenItemsPersistAndAreClearedWhenTheirStorageIsRemoved() = runBlocking {
+        val preferences = RoverPreferences(ApplicationProvider.getApplicationContext())
+        val storageId = "remote:hidden-item-test"
+        val otherStorageId = "remote:hidden-item-test-other"
+        val hiddenItem = HiddenItem(
+            storageId = storageId,
+            storageKind = StorageKind.REMOTE,
+            path = "folder/file.txt",
+            isDirectory = false
+        )
+        val otherHiddenItem = hiddenItem.copy(storageId = otherStorageId)
+
+        try {
+            preferences.setHiddenItem(hiddenItem, hidden = true)
+            preferences.setHiddenItem(otherHiddenItem, hidden = true)
+            assertTrue(hiddenItem in preferences.hiddenItems.first())
+
+            preferences.clearHiddenItemsForStorage(storageId)
+            val remaining = preferences.hiddenItems.first()
+            assertFalse(hiddenItem in remaining)
+            assertTrue(otherHiddenItem in remaining)
+        } finally {
+            preferences.clearHiddenItemsForStorage(storageId)
+            preferences.clearHiddenItemsForStorage(otherStorageId)
+        }
     }
 
     @Test

@@ -26,6 +26,20 @@ enum class StorageKind {
     SAF_TREE
 }
 
+private val SYSTEM_UTILITY_FILE_NAMES = setOf(
+    ".ds_store",
+    "desktop.ini",
+    "thumbs.db",
+    "ehthumbs.db",
+    "iconcache.db"
+)
+
+fun isSystemUtilityFileName(name: String, isDirectory: Boolean): Boolean =
+    !isDirectory && (
+        name.lowercase() in SYSTEM_UTILITY_FILE_NAMES ||
+            name.startsWith("._")
+        )
+
 data class PinnedFavorite(
     val id: String,
     val label: String,
@@ -38,6 +52,41 @@ data class PinnedFavorite(
     val mimeType: String = "",
     val extension: String = ""
 )
+
+data class HiddenItem(
+    val storageId: String,
+    val storageKind: StorageKind,
+    val path: String,
+    val isDirectory: Boolean
+) {
+    fun identifies(storageId: String, storageKind: StorageKind, path: String): Boolean =
+        this.storageId == storageId &&
+            this.storageKind == storageKind &&
+            normalizePath(this.path) == normalizePath(path)
+
+    fun hides(storageId: String, storageKind: StorageKind, path: String): Boolean {
+        if (this.storageId != storageId || this.storageKind != storageKind) return false
+        val hiddenPath = normalizePath(this.path)
+        val itemPath = normalizePath(path)
+        return itemPath == hiddenPath ||
+            (isDirectory &&
+                storageKind != StorageKind.SAF_TREE &&
+                hiddenPath.isNotEmpty() &&
+                itemPath.startsWith("$hiddenPath/"))
+    }
+
+    fun identifies(entry: BrowserEntry): Boolean =
+        identifies(entry.storageId, entry.storageKind, entry.path)
+
+    fun hides(entry: BrowserEntry): Boolean =
+        hides(entry.storageId, entry.storageKind, entry.path)
+
+    fun hides(favorite: PinnedFavorite): Boolean =
+        hides(favorite.storageId, favorite.storageKind, favorite.relativePath)
+
+    private fun normalizePath(path: String): String =
+        path.replace('\\', '/').trimEnd('/')
+}
 
 data class GoogleDriveSafStatus(
     val isAvailable: Boolean = false,
@@ -77,6 +126,9 @@ data class BrowserEntry(
     val treeUri: String? = null,
     val childCount: Int? = null
 ) {
+    val isSystemUtilityFile: Boolean
+        get() = isSystemUtilityFileName(name, isDirectory)
+
     val isZipArchive: Boolean
         get() = !isDirectory && (
             extension.equals("zip", ignoreCase = true) ||

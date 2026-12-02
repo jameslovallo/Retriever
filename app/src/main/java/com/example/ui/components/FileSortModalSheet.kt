@@ -199,7 +199,7 @@ fun FileSortModalSheet(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Show hidden files",
+                        text = "Show hidden files and items",
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f)
                     )

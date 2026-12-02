@@ -27,6 +27,7 @@ import com.example.model.BrowserLocation
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
 import com.example.model.GoogleDriveSafStatus
+import com.example.model.HiddenItem
 import com.example.model.MountedRemote
 import com.example.model.PinnedFavorite
 import com.example.model.ProviderAuthType
@@ -39,6 +40,7 @@ import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
+import com.example.model.isSystemUtilityFileName
 import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
 import com.example.ui.components.filterDroppableEntries
@@ -115,6 +117,7 @@ data class FileBrowserState(
     val storages: List<StorageVolumeInfo> = emptyList(),
     val googleDriveSaf: GoogleDriveSafStatus = GoogleDriveSafStatus(),
     val entries: List<BrowserEntry> = emptyList(),
+    val hiddenItems: Set<HiddenItem> = emptySet(),
     val isLoading: Boolean = false,
     val viewMode: FileViewMode = FileViewMode.ICON,
     val sortConfig: SortConfig = SortConfig(),
@@ -161,6 +164,9 @@ data class FileBrowserState(
         return pinnedFavorites.any { it.id == targetId }
     }
 
+    fun isEntryHidden(entry: BrowserEntry): Boolean =
+        hiddenItems.any { it.identifies(entry) }
+
     companion object {
         fun favoriteIdForDirectory(loc: BrowserLocation.Directory): String {
             val keyPath = if (loc.storage.kind == StorageKind.SAF_TREE) {
@@ -189,6 +195,13 @@ data class RoverUiState(
     val statusMessage: String? = null,
     val drawerState: NavigationDrawerState = NavigationDrawerState(),
     val browser: FileBrowserState = FileBrowserState()
+)
+
+private data class BrowserOptions(
+    val viewMode: FileViewMode,
+    val sortConfig: SortConfig,
+    val showHidden: Boolean,
+    val hiddenItems: Set<HiddenItem>
 )
 
 class RoverViewModel(application: Application) : AndroidViewModel(application) {
@@ -257,9 +270,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val browserOptionsFlow = combine(
         preferences.viewMode,
         preferences.sortConfig,
-        preferences.showHidden
-    ) { viewMode, sortCfg, showHidden ->
-        Triple(viewMode, sortCfg, showHidden)
+        preferences.showHidden,
+        preferences.hiddenItems
+    ) { viewMode, sortCfg, showHidden, hiddenItems ->
+        BrowserOptions(viewMode, sortCfg, showHidden, hiddenItems)
     }
 
     private val browserUiFlow = combine(
@@ -272,18 +286,45 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val (loc, shortcuts, pinned) = core.first
         val (storages, safStatus, entriesLoading) = core.second
         val (entries, loading) = entriesLoading
-        val (viewMode, sortCfg, showHidden) = opts
+        val viewMode = opts.viewMode
+        val sortCfg = opts.sortConfig
+        val showHidden = opts.showHidden
+        val hiddenItems = opts.hiddenItems
         val (selected, busy) = selBusy
         val (searchActive, searchQuery, groupsSearching) = searchTuple
         val (groups, searching) = groupsSearching
+        val visibleEntries = if (showHidden) {
+            entries.filterNot { it.isSystemUtilityFile }
+        } else {
+            entries.filterNot { entry ->
+                entry.isSystemUtilityFile || hiddenItems.any { it.hides(entry) }
+            }
+        }
+        val visibleFavorites = pinned.filterNot { favorite ->
+            isSystemUtilityFileName(favorite.label, favorite.isDirectory) ||
+                (!showHidden && hiddenItems.any { it.hides(favorite) })
+        }
+        val visibleSearchGroups = groups.mapNotNull { group ->
+            val visibleGroupEntries = if (showHidden) {
+                group.entries.filterNot { it.isSystemUtilityFile }
+            } else {
+                group.entries.filterNot { entry ->
+                    entry.isSystemUtilityFile || hiddenItems.any { it.hides(entry) }
+                }
+            }
+            visibleGroupEntries.takeIf { it.isNotEmpty() }?.let {
+                group.copy(entries = it)
+            }
+        }
         FileBrowserState(
             location = loc,
             drawerState = drawer,
             shortcuts = shortcuts,
-            pinnedFavorites = pinned,
+            pinnedFavorites = visibleFavorites,
             storages = storages,
             googleDriveSaf = safStatus,
-            entries = entries,
+            entries = visibleEntries,
+            hiddenItems = hiddenItems,
             isLoading = loading,
             viewMode = viewMode,
             sortConfig = sortCfg,
@@ -292,7 +333,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             isBusy = busy,
             isSearchActive = searchActive,
             searchQuery = searchQuery,
-            searchGroups = groups,
+            searchGroups = visibleSearchGroups,
             isSearching = searching
         )
     }
@@ -388,6 +429,9 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val current = _googleDriveSaf.value.linkedTreeUri ?: return
         SafDriveBridge.releaseTreePermission(getApplication(), Uri.parse(current))
         _googleDriveSaf.value = SafDriveBridge.detectGoogleDriveSaf(getApplication())
+        viewModelScope.launch {
+            preferences.clearHiddenItemsForStorage(SafDriveBridge.DRIVE_SAF_STORAGE_ID)
+        }
         if ((_location.value as? BrowserLocation.Directory)?.storage?.kind == StorageKind.SAF_TREE) {
             openHome()
         }
@@ -844,6 +888,25 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleHiddenForEntry(entry: BrowserEntry) {
+        val hiddenItem = HiddenItem(
+            storageId = entry.storageId,
+            storageKind = entry.storageKind,
+            path = entry.path,
+            isDirectory = entry.isDirectory
+        )
+        val isHidden = uiState.value.browser.isEntryHidden(entry)
+        viewModelScope.launch {
+            preferences.setHiddenItem(hiddenItem, hidden = !isHidden)
+            _selectedIds.value = emptySet()
+            _statusMessage.value = if (isHidden) {
+                "Shown \"${entry.name}\""
+            } else {
+                "Hidden \"${entry.name}\""
+            }
+        }
+    }
+
     fun removePinnedFavorite(id: String) {
         viewModelScope.launch {
             val next = uiState.value.browser.pinnedFavorites.filterNot { it.id == id }
@@ -866,10 +929,11 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectAll() {
-        val pool = if (_isGlobalSearchActive.value) {
-            _searchGroups.value.flatMap { it.entries }
+        val browser = uiState.value.browser
+        val pool = if (browser.isSearchActive) {
+            browser.searchGroups.flatMap { it.entries }
         } else {
-            _entries.value
+            browser.entries
         }
         _selectedIds.value = pool.map { it.id }.toSet()
     }
@@ -1475,6 +1539,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     fun unmountAndDelete(volume: MountedRemote) {
         viewModelScope.launch {
             repository.unmountAndDeleteRemote(volume.id)
+            preferences.clearHiddenItemsForStorage("remote:${volume.id}")
             _managingVolumeId.value = null
             if ((_location.value as? BrowserLocation.Directory)?.storage?.remoteId == volume.id) {
                 openHome()

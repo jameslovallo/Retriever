@@ -174,6 +174,7 @@ class MainActivity : ComponentActivity() {
                             onRemovePinnedFavorite = viewModel::removePinnedFavorite,
                             onToggleLocationFavorite = viewModel::toggleFavoriteForCurrentLocation,
                             onToggleEntryFavorite = viewModel::toggleFavoriteForEntry,
+                            onToggleEntryHidden = viewModel::toggleHiddenForEntry,
                             onToggleSelection = viewModel::toggleSelection,
                             onSetSelection = viewModel::setSelection,
                             onSelectAll = viewModel::selectAll,

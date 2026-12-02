@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
+import com.example.model.HiddenItem
 import com.example.model.PinnedFavorite
 import com.example.model.ShortcutType
 import com.example.model.SortConfig
@@ -26,6 +27,7 @@ class RoverPreferences(private val context: Context) {
     private val keySortField = stringPreferencesKey("browser_sort_field")
     private val keySortAscending = booleanPreferencesKey("browser_sort_ascending")
     private val keyShowHidden = booleanPreferencesKey("browser_show_hidden")
+    private val keyHiddenItems = stringPreferencesKey("hidden_items_json")
 
     val homeShortcuts: Flow<List<ShortcutType>> = context.roverDataStore.data.map { prefs ->
         val raw = prefs[keyShortcuts]
@@ -42,6 +44,10 @@ class RoverPreferences(private val context: Context) {
 
     val pinnedFavorites: Flow<List<PinnedFavorite>> = context.roverDataStore.data.map { prefs ->
         decodePinnedFavorites(prefs[keyPinnedFavorites].orEmpty())
+    }
+
+    val hiddenItems: Flow<Set<HiddenItem>> = context.roverDataStore.data.map { prefs ->
+        decodeHiddenItems(prefs[keyHiddenItems].orEmpty())
     }
 
     val viewMode: Flow<FileViewMode> = context.roverDataStore.data.map { prefs ->
@@ -71,6 +77,26 @@ class RoverPreferences(private val context: Context) {
         val clean = favorites.distinctBy { it.id }
         context.roverDataStore.edit { prefs ->
             prefs[keyPinnedFavorites] = encodePinnedFavorites(clean)
+        }
+    }
+
+    suspend fun setHiddenItem(item: HiddenItem, hidden: Boolean) {
+        context.roverDataStore.edit { prefs ->
+            val current = decodeHiddenItems(prefs[keyHiddenItems].orEmpty())
+            val updated = current.filterNot {
+                it.identifies(item.storageId, item.storageKind, item.path)
+            }.toMutableSet()
+            if (hidden) updated += item
+            prefs[keyHiddenItems] = encodeHiddenItems(updated)
+        }
+    }
+
+    suspend fun clearHiddenItemsForStorage(storageId: String) {
+        context.roverDataStore.edit { prefs ->
+            val current = decodeHiddenItems(prefs[keyHiddenItems].orEmpty())
+            prefs[keyHiddenItems] = encodeHiddenItems(
+                current.filterNot { it.storageId == storageId }.toSet()
+            )
         }
     }
 
@@ -155,5 +181,46 @@ class RoverPreferences(private val context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodeHiddenItems(items: Set<HiddenItem>): String {
+        val arr = JSONArray()
+        for (item in items) {
+            arr.put(
+                JSONObject().apply {
+                    put("storageId", item.storageId)
+                    put("storageKind", item.storageKind.name)
+                    put("path", item.path)
+                    put("isDirectory", item.isDirectory)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeHiddenItems(raw: String): Set<HiddenItem> {
+        if (raw.isBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val storageId = obj.optString("storageId")
+                    val path = obj.optString("path")
+                    val storageKind = runCatching {
+                        StorageKind.valueOf(obj.optString("storageKind"))
+                    }.getOrNull() ?: continue
+                    if (storageId.isBlank() || path.isBlank()) continue
+                    add(
+                        HiddenItem(
+                            storageId = storageId,
+                            storageKind = storageKind,
+                            path = path,
+                            isDirectory = obj.optBoolean("isDirectory", false)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptySet())
     }
 }
