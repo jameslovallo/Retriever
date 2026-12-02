@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -121,32 +122,49 @@ class ExampleRobolectricTest {
             Manifest.permission.WRITE_EXTERNAL_STORAGE
         )
 
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("grant_permissions_button")
-                .performScrollTo()
-                .assertIsDisplayed()
+        org.robolectric.shadows.ShadowStatFs.registerStats(
+            app.fileBrowserRepository.localEngine.getInternalRoot(),
+            1000,
+            250,
+            250
+        )
 
-            shadowApp.grantPermissions(
-                Manifest.permission.READ_EXTERNAL_STORAGE,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            )
-            scenario.recreate()
-            composeRule.waitForIdle()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("grant_permissions_button")
+                    .performScrollTo()
+                    .assertIsDisplayed()
 
-            // Bottom pager tabs removed; unified Home shows Favorites (2 cols) & Storage
-            composeRule.onNodeWithTag("tab_files").assertDoesNotExist()
-            composeRule.onNodeWithTag("tab_remotes").assertDoesNotExist()
-            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
-            composeRule.onNodeWithTag("favorites_header").assertIsDisplayed().assertTextEquals("Favorites")
-            composeRule.onNodeWithTag("remotes_header").assertIsDisplayed().assertTextEquals("Storage")
-            composeRule.onNodeWithTag("shortcut_card_documents").assertIsDisplayed()
-            composeRule.onNodeWithTag("shortcut_card_downloads").assertIsDisplayed()
-            composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
-            composeRule.onNodeWithTag("shortcut_card_videos").assertIsDisplayed()
-            composeRule.onNodeWithTag("storage_card_internal", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("storage_card_internal")
-                .assertTextContains("used", substring = true, ignoreCase = true)
+                shadowApp.grantPermissions(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+                scenario.recreate()
+                composeRule.waitForIdle()
+
+                // Bottom pager tabs removed; unified Home shows Favorites (2 cols) & Storage
+                composeRule.onNodeWithTag("tab_files").assertDoesNotExist()
+                composeRule.onNodeWithTag("tab_remotes").assertDoesNotExist()
+                composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
+                composeRule.onNodeWithTag("favorites_header").assertIsDisplayed().assertTextEquals("Favorites")
+                composeRule.onNodeWithTag("remotes_header").assertIsDisplayed().assertTextEquals("Storage")
+                composeRule.onNodeWithTag("shortcut_card_documents").assertIsDisplayed()
+                composeRule.onNodeWithTag("shortcut_card_downloads").assertIsDisplayed()
+                composeRule.onNodeWithTag("shortcut_card_images").assertIsDisplayed()
+                composeRule.onNodeWithTag("shortcut_card_videos").assertIsDisplayed()
+                composeRule.onNodeWithTag("storage_card_internal", useUnmergedTree = true).assertIsDisplayed()
+                composeRule.onNodeWithTag("storage_progress_internal", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .assert(
+                        androidx.compose.ui.test.hasProgressBarRangeInfo(
+                            androidx.compose.ui.semantics.ProgressBarRangeInfo(0.75f, 0f..1f)
+                        )
+                    )
+                val storageHeight = composeRule.onNodeWithTag("storage_card_internal").getBoundsInRoot().let {
+                    it.bottom - it.top
+                }
+                assertTrue(storageHeight < 76.dp)
 
             // Tapping Edit on Storage heading opens the simplified storage list.
             composeRule.onNodeWithTag("edit_remotes_button").performClick()
@@ -176,8 +194,11 @@ class ExampleRobolectricTest {
             composeRule.waitUntil(timeoutMillis = 4_000) {
                 composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("global_search_input").assertIsDisplayed()
-            composeRule.onNodeWithTag("global_search_results").assertIsDisplayed()
+                composeRule.onNodeWithTag("global_search_input").assertIsDisplayed()
+                composeRule.onNodeWithTag("global_search_results").assertIsDisplayed()
+            }
+        } finally {
+            org.robolectric.shadows.ShadowStatFs.reset()
         }
     }
 
@@ -671,6 +692,8 @@ class ExampleRobolectricTest {
         val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
         val testFolder = File(internalRoot, "RoverTreeFolder_${System.currentTimeMillis()}").apply { mkdirs() }
 
+        org.robolectric.shadows.ShadowStatFs.registerStats(internalRoot, 1000, 250, 250)
+
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 composeRule.waitUntil(timeoutMillis = 3_000) {
@@ -682,6 +705,13 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_shortcut_card_documents").assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_storage_card_internal").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_storage_progress_internal", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .assert(
+                        androidx.compose.ui.test.hasProgressBarRangeInfo(
+                            androidx.compose.ui.semantics.ProgressBarRangeInfo(0.75f, 0f..1f)
+                        )
+                    )
                 composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
 
                 // Open nested folder to verify expressive tree view breadcrumbs + long press actions
@@ -721,6 +751,7 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("search_group_internal").assertIsDisplayed()
             }
         } finally {
+            org.robolectric.shadows.ShadowStatFs.reset()
             testFolder.deleteRecursively()
         }
     }
@@ -741,16 +772,60 @@ class ExampleRobolectricTest {
                 composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
-            val drawerHeader = composeRule.onNodeWithTag("drawer_files_header_title")
-            val closedBounds = drawerHeader.getBoundsInRoot()
-            assertTrue(closedBounds.right <= 0.dp)
+            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
+            composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
 
             composeRule.onNodeWithTag("drawer_menu_button").performClick()
-            drawerHeader.assertIsDisplayed()
-            val openBounds = drawerHeader.getBoundsInRoot()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+            composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
+
             scenario.recreate()
             composeRule.waitForIdle()
-            assertTrue(drawerHeader.getBoundsInRoot().right < openBounds.left)
+            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
+            composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h900dp-port")
+    fun rotatingFromPortraitFolderToLandscapeKeepsModalDrawerClosed() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val folder = File(internalRoot, "RotateFolder_${System.currentTimeMillis()}").apply { mkdirs() }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText(folder.name).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText(folder.name).performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
+
+                org.robolectric.RuntimeEnvironment.setQualifiers("w900dp-h400dp-land")
+                scenario.recreate()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
+                composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
+            }
+        } finally {
+            folder.deleteRecursively()
         }
     }
 

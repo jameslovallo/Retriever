@@ -6,11 +6,17 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -67,8 +74,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DrawerState
-import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -78,7 +84,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.Scaffold
@@ -95,10 +100,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,11 +118,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.example.R
 import com.example.files.ThumbnailManager
 import com.example.model.BrowserEntry
@@ -143,11 +152,11 @@ import com.example.ui.components.ProviderIcon
 import com.example.ui.components.SelectionActionsSheet
 import com.example.ui.components.ShortcutCustomizeSheet
 import com.example.ui.components.StorageIcon
+import com.example.ui.components.computeStorageUsageFraction
 import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private data class BreadcrumbTreeNode(
     val name: String,
@@ -222,10 +231,9 @@ fun FilesBrowserScreen(
     isPersistentSidebar: Boolean
 ) {
     val isHome = state.location is BrowserLocation.Home
-    val drawerState = remember(isPersistentSidebar, isHome, state.isSearchActive) {
-        DrawerState(initialValue = DrawerValue.Closed)
+    var isModalDrawerOpen by remember(isPersistentSidebar, isHome, state.isSearchActive) {
+        mutableStateOf(false)
     }
-    val scope = rememberCoroutineScope()
 
     var showSortSheet by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -245,23 +253,17 @@ fun FilesBrowserScreen(
         }
 
         LaunchedEffect(isHome, isPersistentSidebar, maxWidth, maxHeight) {
-            drawerState.snapTo(DrawerValue.Closed)
-            withFrameNanos { }
-            if (drawerState.currentValue != DrawerValue.Closed ||
-                drawerState.targetValue != DrawerValue.Closed
-            ) {
-                drawerState.snapTo(DrawerValue.Closed)
-            }
+            isModalDrawerOpen = false
         }
 
         BackHandler(
-            enabled = (!isPersistentSidebar && drawerState.isOpen) ||
+            enabled = (!isPersistentSidebar && isModalDrawerOpen) ||
                 state.selectedIds.isNotEmpty() ||
                 state.isSearchActive ||
                 !isHome
         ) {
             when {
-                !isPersistentSidebar && drawerState.isOpen -> scope.launch { drawerState.close() }
+                !isPersistentSidebar && isModalDrawerOpen -> isModalDrawerOpen = false
                 state.selectedIds.isNotEmpty() -> onClearSelection()
                 state.isSearchActive -> onToggleSearchActive(false)
                 else -> onNavigateUp()
@@ -284,7 +286,7 @@ fun FilesBrowserScreen(
                         navigationIcon = {
                             if (!isPersistentSidebar && !isHome && !state.isSearchActive) {
                                 IconButton(
-                                    onClick = { scope.launch { drawerState.open() } },
+                                    onClick = { isModalDrawerOpen = true },
                                     modifier = Modifier.testTag("drawer_menu_button")
                                 ) {
                                     Icon(
@@ -585,16 +587,59 @@ fun FilesBrowserScreen(
         } else if (isHome || state.isSearchActive) {
             browserScaffold(Modifier.fillMaxSize())
         } else {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                gesturesEnabled = drawerState.isOpen || drawerState.isAnimationRunning,
-                modifier = Modifier.fillMaxSize(),
-                drawerContent = {
+            Box(modifier = Modifier.fillMaxSize()) {
+                browserScaffold(Modifier.fillMaxSize())
+
+                AnimatedVisibility(
+                    visible = isModalDrawerOpen,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(DrawerDefaults.scrimColor)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { isModalDrawerOpen = false }
+                            )
+                            .semantics {
+                                contentDescription = "Close navigation menu"
+                            }
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isModalDrawerOpen,
+                    enter = slideInHorizontally(initialOffsetX = { -it }),
+                    exit = slideOutHorizontally(targetOffsetX = { -it })
+                ) {
+                    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+                    LaunchedEffect(isModalDrawerOpen) {
+                        if (!isModalDrawerOpen) {
+                            dragOffsetX = 0f
+                        }
+                    }
                     ModalDrawerSheet(
                         drawerContainerColor = MaterialTheme.colorScheme.surface,
                         windowInsets = WindowInsets(0, 0, 0, 0),
                         modifier = Modifier
                             .width(304.dp)
+                            .fillMaxHeight()
+                            .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
+                            .draggable(
+                                orientation = Orientation.Horizontal,
+                                state = rememberDraggableState { delta ->
+                                    dragOffsetX = (dragOffsetX + delta).coerceAtMost(0f)
+                                },
+                                onDragStopped = { velocity ->
+                                    if (dragOffsetX < -120f || velocity < -600f) {
+                                        isModalDrawerOpen = false
+                                    }
+                                    dragOffsetX = 0f
+                                }
+                            )
                             .testTag("home_slide_drawer")
                     ) {
                         HomeNavigationContent(
@@ -608,27 +653,27 @@ fun FilesBrowserScreen(
                             showHeader = true,
                             showBreadcrumbs = !state.isSearchActive,
                             onShortcutClick = { shortcut ->
-                                scope.launch { drawerState.close() }
+                                isModalDrawerOpen = false
                                 onOpenCategory(shortcut)
                             },
                             onPinnedFavoriteClick = { fav ->
-                                scope.launch { drawerState.close() }
+                                isModalDrawerOpen = false
                                 onOpenPinnedFavorite(fav)
                             },
                             onStorageClick = { storage ->
-                                scope.launch { drawerState.close() }
+                                isModalDrawerOpen = false
                                 onOpenStorage(storage)
                             },
                             onOpenHome = {
+                                isModalDrawerOpen = false
                                 onOpenHome()
-                                scope.launch { runCatching { drawerState.close() } }
                             },
                             onStorageLongPress = { storage ->
+                                isModalDrawerOpen = false
                                 onStorageLongPress(storage)
-                                scope.launch { runCatching { drawerState.close() } }
                             },
                             onBreadcrumbClick = { storage, rel, trail ->
-                                scope.launch { drawerState.close() }
+                                isModalDrawerOpen = false
                                 onOpenBreadcrumbDirectory(storage, rel, trail)
                             },
                             onBreadcrumbLongPress = { entry ->
@@ -636,11 +681,11 @@ fun FilesBrowserScreen(
                             },
                             onCustomizeFavoritesClick = { showCustomizeSheet = true },
                             onEditRemotesClick = {
-                                scope.launch { drawerState.close() }
+                                isModalDrawerOpen = false
                                 onOpenRemotesClick()
                             },
                             onToggleSearchActive = { active ->
-                                scope.launch { drawerState.close() }
+                                isModalDrawerOpen = false
                                 onToggleSearchActive(active)
                             },
                             onSearchQueryChange = onSearchQueryChange,
@@ -648,8 +693,6 @@ fun FilesBrowserScreen(
                         )
                     }
                 }
-            ) {
-                browserScaffold(Modifier.fillMaxSize())
             }
         }
     }
@@ -984,13 +1027,17 @@ private fun HomeNavigationContent(
                 val isActive = currentLocation is BrowserLocation.Directory &&
                     currentLocation.storage.id == storage.id
                 val usageLine = formatStorageUsageLine(storage)
+                val usageFraction = computeStorageUsageFraction(storage)
 
                 item(key = "storage:${storage.id}", span = { GridItemSpan(favoritesColumns) }) {
                     HomeSectionCard(
                         icon = storageIcon(storage),
                         provider = storage.providerId?.let { RcloneProviderCatalog.findById(it) },
                         label = storage.name,
-                        subtitle = usageLine,
+                        subtitle = if (usageFraction == null) usageLine else null,
+                        usageFraction = usageFraction,
+                        usageDescription = usageLine,
+                        progressTag = "${tagPrefix}storage_progress_${storage.id}",
                         isActive = isActive,
                         onClick = { onStorageClick(storage) },
                         onLongClick = if (storage.kind == StorageKind.REMOTE || storage.kind == StorageKind.SAF_TREE) {
@@ -1034,6 +1081,9 @@ private fun HomeSectionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    usageFraction: Float? = null,
+    usageDescription: String? = null,
+    progressTag: String? = null,
     onLongClick: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
@@ -1090,7 +1140,10 @@ private fun HomeSectionCard(
                     }
                 }
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (usageFraction != null) 6.dp else 0.dp)
+            ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
@@ -1103,7 +1156,37 @@ private fun HomeSectionCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (subtitle != null) {
+                if (usageFraction != null) {
+                    val clampedFraction = usageFraction.coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(clampedFraction, 0f..1f)
+                                if (usageDescription != null) {
+                                    contentDescription = usageDescription
+                                }
+                            }
+                            .then(if (progressTag != null) Modifier.testTag(progressTag) else Modifier)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(clampedFraction)
+                                .clip(CircleShape)
+                                .background(
+                                    if (clampedFraction >= 0.9f) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                        )
+                    }
+                } else if (subtitle != null) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,

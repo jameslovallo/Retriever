@@ -255,6 +255,17 @@ fun formatCompactMeta(entry: BrowserEntry): String {
     }
 }
 
+fun computeStorageUsageFraction(storage: StorageVolumeInfo): Float? {
+    if (!storage.isLinkedSaf) return null
+    val used = storage.usedBytes?.coerceAtLeast(0L)
+    val free = storage.freeBytes?.coerceAtLeast(0L)
+    val total = storage.totalBytes?.takeIf { it > 0L }
+        ?: if (used != null && free != null && (used + free) > 0L) used + free else null
+    if (total == null || total <= 0L) return null
+    val resolvedUsed = used ?: free?.let { (total - it).coerceAtLeast(0L) } ?: return null
+    return (resolvedUsed.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+}
+
 fun formatStorageUsageLine(storage: StorageVolumeInfo): String {
     if (!storage.isLinkedSaf) return "Tap to link folder"
     val used = storage.usedBytes
