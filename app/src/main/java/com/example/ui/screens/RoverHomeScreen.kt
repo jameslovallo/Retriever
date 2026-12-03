@@ -114,7 +114,7 @@ fun RoverHomeScreen(
     onUpdateShortcuts: (List<ShortcutType>) -> Unit,
     onRemovePinnedFavorite: (String) -> Unit,
     onToggleEntryFavorite: (BrowserEntry) -> Unit,
-    onToggleEntryHidden: (BrowserEntry) -> Unit,
+    onToggleEntriesHidden: (List<BrowserEntry>) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSetSelection: (Set<String>) -> Unit,
     onSelectAll: () -> Unit,
@@ -126,6 +126,7 @@ fun RoverHomeScreen(
     onCompressEntries: (List<BrowserEntry>, String) -> Unit,
     onExtractArchive: (BrowserEntry) -> Unit,
     onTransferEntries: (List<BrowserEntry>, BrowserLocation.Directory, Boolean) -> Unit,
+    onCancelTransfer: (String) -> Unit = {},
     onShareEntries: (List<BrowserEntry>, (Intent) -> Unit) -> Unit,
     onOpenSingleFile: (BrowserEntry, (Intent) -> Unit) -> Unit,
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
@@ -333,7 +334,7 @@ fun RoverHomeScreen(
                 onUpdateShortcuts = onUpdateShortcuts,
                 onRemovePinnedFavorite = onRemovePinnedFavorite,
                 onToggleEntryFavorite = onToggleEntryFavorite,
-                onToggleEntryHidden = onToggleEntryHidden,
+                onToggleEntriesHidden = onToggleEntriesHidden,
                 onToggleSelection = onToggleSelection,
                 onSetSelection = onSetSelection,
                 onSelectAll = onSelectAll,
@@ -345,6 +346,7 @@ fun RoverHomeScreen(
                 onCompressEntries = onCompressEntries,
                 onExtractArchive = onExtractArchive,
                 onTransferEntries = onTransferEntries,
+                onCancelTransfer = onCancelTransfer,
                 onShareEntries = { selected ->
                     onShareEntries(selected) { intent ->
                         runCatching { context.startActivity(intent) }

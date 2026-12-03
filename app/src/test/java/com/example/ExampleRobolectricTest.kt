@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
@@ -53,6 +54,7 @@ import com.example.ui.components.computeStorageUsageFraction
 import com.example.ui.components.formatStorageCompactGb
 import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.components.providerIconResource
+import com.example.transfer.ActiveTransferInfo
 import com.example.transfer.PendingTransfer
 import com.example.transfer.TransferRequestStore
 import com.example.rclone.LocalTunnelProxy
@@ -93,6 +95,7 @@ class ExampleRobolectricTest {
 
     @After
     fun closeWorkManager() {
+        ApplicationProvider.getApplicationContext<RoverApplication>().activeTransferTracker.clear()
         WorkManagerTestInitHelper.closeWorkDatabase()
     }
 
@@ -145,8 +148,14 @@ class ExampleRobolectricTest {
             relativePath = "destination",
             safTrail = listOf("document-id" to "Destination")
         )
-        val expected = PendingTransfer(listOf(entry), destination, isMove = true)
-        val requestId = TransferRequestStore.save(context, expected.entries, destination, expected.isMove)
+        val expected = PendingTransfer(listOf(entry), destination, isMove = true, archiveName = "Notes.zip")
+        val requestId = TransferRequestStore.save(
+            context,
+            expected.entries,
+            destination,
+            expected.isMove,
+            expected.archiveName
+        )
         val requestPath = TransferRequestStore.path(context, requestId)
 
         try {
@@ -868,7 +877,8 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("action_copy").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_move").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_compress").assertIsDisplayed()
-                composeRule.onNodeWithText("Zip").assertIsDisplayed()
+                composeRule.onNodeWithContentDescription("Archive").assertIsDisplayed()
+                composeRule.onNodeWithText("Zip").assertDoesNotExist()
                 composeRule.onNodeWithText("Details").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_toggle_hidden").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_delete").performScrollTo().assertIsDisplayed()
@@ -879,13 +889,18 @@ class ExampleRobolectricTest {
                 )
                 assertEquals(
                     composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.top,
-                    composeRule.onNodeWithTag("action_compress").fetchSemanticsNode().boundsInRoot.top,
+                    composeRule.onNodeWithTag("action_toggle_favorite").fetchSemanticsNode().boundsInRoot.top,
                     1f
                 )
                 val actionButtonBounds = composeRule.onNodeWithTag("action_copy")
                     .fetchSemanticsNode().boundsInRoot
                 assertTrue(
                     actionButtonBounds.height >= with(composeRule.density) { 56.dp.toPx() } - 1f
+                )
+                assertEquals(
+                    composeRule.onNodeWithTag("action_compress").fetchSemanticsNode().boundsInRoot.top,
+                    composeRule.onNodeWithTag("action_toggle_hidden").fetchSemanticsNode().boundsInRoot.top,
+                    1f
                 )
                 assertEquals(
                     composeRule.onNodeWithTag("action_toggle_hidden").fetchSemanticsNode().boundsInRoot.top,
@@ -895,11 +910,6 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("action_toggle_favorite").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_open_with").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_share_button").assertDoesNotExist()
-                assertEquals(
-                    composeRule.onNodeWithTag("action_toggle_hidden").fetchSemanticsNode().boundsInRoot.top,
-                    composeRule.onNodeWithTag("action_toggle_favorite").fetchSemanticsNode().boundsInRoot.top,
-                    1f
-                )
 
                 composeRule.onNodeWithTag("action_toggle_favorite").performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
@@ -2065,10 +2075,18 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("action_header_selection_count")
                     .assertIsDisplayed()
                     .assertTextEquals("2")
-                composeRule.onNodeWithTag("action_header_title_multi")
-                    .assertTextEquals("2 items in ${workspace.name}")
+                composeRule.onNodeWithText("2 items selected", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                composeRule.onNodeWithTag("action_header_selection_summary", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .assertTextContains("2 files", substring = true)
                 composeRule.onNodeWithText("Batch rename").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_share_button").assertIsDisplayed()
+                val copyBounds = composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot
+                val shareBounds = composeRule.onNodeWithTag("action_share_button").fetchSemanticsNode().boundsInRoot
+                val deleteBounds = composeRule.onNodeWithTag("action_delete").fetchSemanticsNode().boundsInRoot
+                assertTrue(shareBounds.width > copyBounds.width * 1.4f)
+                assertTrue(deleteBounds.width > copyBounds.width * 1.4f)
                 composeRule.onNodeWithTag("action_open_with").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_toggle_favorite").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_header_title_multi").performClick()
@@ -2117,7 +2135,8 @@ class ExampleRobolectricTest {
                     File(targetDir, "alpha.txt").exists() &&
                         File(targetDir, "beta.txt").exists() &&
                         !alphaFile.exists() &&
-                        !betaFile.exists()
+                        !betaFile.exists() &&
+                        app.activeTransferTracker.transfers.value.isEmpty()
                 }
                 assertTrue(File(targetDir, "alpha.txt").exists())
                 assertTrue(File(targetDir, "beta.txt").exists())
@@ -2300,7 +2319,9 @@ class ExampleRobolectricTest {
                 }
 
                 composeRule.waitUntil(timeoutMillis = 4_000) {
-                    File(deepFolder, "payload.txt").exists() && !sourceFile.exists()
+                    File(deepFolder, "payload.txt").exists() &&
+                        !sourceFile.exists() &&
+                        app.activeTransferTracker.transfers.value.isEmpty()
                 }
                 assertTrue(File(deepFolder, "payload.txt").exists())
                 assertFalse(sourceFile.exists())
@@ -2355,6 +2376,425 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithText("2 selected", useUnmergedTree = true).assertIsDisplayed()
                 composeRule.onNodeWithTag("drag_ghost_cluster").assertDoesNotExist()
+            }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun homeHeaderTransferIndicatorOpensMultiTransferModalAndCancelsTransfers() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internal = StorageVolumeInfo(
+            id = "internal",
+            name = "Internal storage",
+            kind = StorageKind.INTERNAL,
+            rootPath = "/storage/emulated/0"
+        )
+        val drive = StorageVolumeInfo(
+            id = "remote:drive",
+            name = "Drive",
+            kind = StorageKind.REMOTE,
+            remoteId = "drive",
+            providerId = "drive"
+        )
+        val t1Id = java.util.UUID.randomUUID()
+        val t2Id = java.util.UUID.randomUUID()
+        val t1 = ActiveTransferInfo(
+            id = t1Id.toString(),
+            workId = t1Id,
+            entries = listOf(
+                BrowserEntry(
+                    id = "doc-1",
+                    name = "report.pdf",
+                    path = "/storage/emulated/0/Docs/report.pdf",
+                    isDirectory = false,
+                    sizeBytes = 1024L,
+                    createdAtMs = 1L,
+                    lastModifiedMs = 1L,
+                    lastAccessedMs = 1L,
+                    mimeType = "application/pdf",
+                    extension = "pdf",
+                    storageId = internal.id,
+                    storageKind = StorageKind.INTERNAL
+                )
+            ),
+            originStorage = internal,
+            originSubfolder = "Docs",
+            destination = BrowserLocation.Directory(drive, "Archive"),
+            isMove = true
+        )
+        val t2 = ActiveTransferInfo(
+            id = t2Id.toString(),
+            workId = t2Id,
+            entries = listOf(
+                BrowserEntry(
+                    id = "img-1",
+                    name = "photo.jpg",
+                    path = "photo.jpg",
+                    isDirectory = false,
+                    sizeBytes = 2048L,
+                    createdAtMs = 1L,
+                    lastModifiedMs = 1L,
+                    lastAccessedMs = 1L,
+                    mimeType = "image/jpeg",
+                    extension = "jpg",
+                    storageId = drive.id,
+                    storageKind = StorageKind.REMOTE,
+                    remoteId = "drive"
+                ),
+                BrowserEntry(
+                    id = "img-2",
+                    name = "photo2.jpg",
+                    path = "photo2.jpg",
+                    isDirectory = false,
+                    sizeBytes = 2048L,
+                    createdAtMs = 1L,
+                    lastModifiedMs = 1L,
+                    lastAccessedMs = 1L,
+                    mimeType = "image/jpeg",
+                    extension = "jpg",
+                    storageId = drive.id,
+                    storageKind = StorageKind.REMOTE,
+                    remoteId = "drive"
+                )
+            ),
+            completedCount = 1,
+            originStorage = drive,
+            originSubfolder = "",
+            destination = BrowserLocation.Directory(internal, "Pictures"),
+            isMove = false
+        )
+
+        app.activeTransferTracker.register(t1)
+        app.activeTransferTracker.register(t2)
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("home_transfer_progress_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            val indicatorBounds = composeRule.onNodeWithTag("home_transfer_progress_button").getBoundsInRoot()
+            val searchBounds = composeRule.onNodeWithTag("home_search_button").getBoundsInRoot()
+            assertTrue(
+                "Expected transfer indicator ($indicatorBounds) to the left of search ($searchBounds)",
+                indicatorBounds.right <= searchBounds.left
+            )
+
+            composeRule.onNodeWithTag("home_transfer_progress_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("transfers_modal_sheet").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Both active transfers appear in the modal with left-aligned primary and route text
+            composeRule.onNodeWithTag("transfer_card_${t1.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("transfer_card_${t2.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("transfer_primary_text_${t1.id}").assertTextEquals("report.pdf")
+            composeRule.onNodeWithTag("transfer_primary_text_${t2.id}").assertTextEquals("photo.jpg (+1)")
+
+            composeRule.onNodeWithTag("transfer_secondary_text_${t1.id}")
+                .assertTextContains("Internal storage/Docs", substring = true)
+            composeRule.onNodeWithTag("transfer_secondary_text_${t1.id}")
+                .assertTextContains("Drive/Archive", substring = true)
+            composeRule.onNodeWithTag("transfer_secondary_text_${t2.id}")
+                .assertTextContains("Drive", substring = true)
+            composeRule.onNodeWithTag("transfer_secondary_text_${t2.id}")
+                .assertTextContains("Internal storage/Pictures", substring = true)
+
+            // Verify inline arrow icon sits cleanly centered vertically within the secondary line
+            val secondary1Bounds = composeRule.onNodeWithTag("transfer_secondary_text_${t1.id}").getBoundsInRoot()
+            val arrow1Bounds = composeRule.onNodeWithTag("transfer_arrow_icon_${t1.id}", useUnmergedTree = true).getBoundsInRoot()
+            assertTrue(arrow1Bounds.top >= secondary1Bounds.top && arrow1Bounds.bottom <= secondary1Bounds.bottom)
+
+            // Cancel button is on the right and vertically centered in the transfer card container
+            val card1Bounds = composeRule.onNodeWithTag("transfer_card_${t1.id}").getBoundsInRoot()
+            val cancel1Bounds = composeRule.onNodeWithTag("cancel_transfer_button_${t1.id}").getBoundsInRoot()
+            assertTrue(cancel1Bounds.left >= secondary1Bounds.right - 2.dp)
+            val cardCenterY = (card1Bounds.top + card1Bounds.bottom) / 2f
+            val cancelCenterY = (cancel1Bounds.top + cancel1Bounds.bottom) / 2f
+            assertTrue(kotlin.math.abs((cardCenterY - cancelCenterY).value) <= 3f)
+
+            // Cancel first transfer -> card disappears while second remains
+            composeRule.onNodeWithTag("cancel_transfer_button_${t1.id}").performClick()
+            composeRule.waitUntil(timeoutMillis = 2_000) {
+                composeRule.onAllNodesWithTag("transfer_card_${t1.id}").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("transfer_card_${t2.id}").assertIsDisplayed()
+
+            // Cancel last transfer -> modal and header indicator dismiss
+            composeRule.onNodeWithTag("cancel_transfer_button_${t2.id}").performClick()
+            composeRule.waitUntil(timeoutMillis = 2_000) {
+                composeRule.onAllNodesWithTag("transfers_modal_sheet").fetchSemanticsNodes().isEmpty() &&
+                    composeRule.onAllNodesWithTag("home_transfer_progress_button").fetchSemanticsNodes().isEmpty()
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w1024dp-h600dp-land")
+    fun landscapeSidebarHeaderDisplaysTransferProgressLeftOfSearchAndOpensModal() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internal = StorageVolumeInfo(
+            id = "internal",
+            name = "Internal storage",
+            kind = StorageKind.INTERNAL,
+            rootPath = "/storage/emulated/0"
+        )
+        val workId = java.util.UUID.randomUUID()
+        val transfer = ActiveTransferInfo(
+            id = workId.toString(),
+            workId = workId,
+            entries = listOf(
+                BrowserEntry(
+                    id = "zip-1",
+                    name = "bundle.zip",
+                    path = "/storage/emulated/0/Download/bundle.zip",
+                    isDirectory = false,
+                    sizeBytes = 512L,
+                    createdAtMs = 1L,
+                    lastModifiedMs = 1L,
+                    lastAccessedMs = 1L,
+                    mimeType = "application/zip",
+                    extension = "zip",
+                    storageId = internal.id,
+                    storageKind = StorageKind.INTERNAL
+                )
+            ),
+            originStorage = internal,
+            originSubfolder = "Download",
+            destination = BrowserLocation.Directory(internal, "Archive"),
+            isMove = false
+        )
+        app.activeTransferTracker.register(transfer)
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("drawer_transfer_progress_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            val indicatorBounds = composeRule.onNodeWithTag("drawer_transfer_progress_button").getBoundsInRoot()
+            val searchBounds = composeRule.onNodeWithTag("drawer_search_button").getBoundsInRoot()
+            assertTrue(
+                "Expected sidebar transfer indicator ($indicatorBounds) to the left of search ($searchBounds)",
+                indicatorBounds.right <= searchBounds.left
+            )
+
+            composeRule.onNodeWithTag("drawer_transfer_progress_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("transfers_modal_sheet").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("transfer_primary_text_${transfer.id}").assertTextEquals("bundle.zip")
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun contextMenuHideAndDeleteExpandAcrossBottomRowWithoutCancelButton() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "ContextMenuConfirm_${System.currentTimeMillis()}").apply { mkdirs() }
+        val firstFile = File(workspace, "first.txt").apply { writeText("first payload") }
+        val secondFile = File(workspace, "second.txt").apply { writeText("second payload") }
+        val deleteTarget = File(workspace, "remove_me.txt").apply { writeText("bye") }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("first.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                composeRule.onNodeWithText("first.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("second.txt").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithText("2 selected", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+
+                composeRule.onNodeWithTag("selection_fab").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_toggle_hidden").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                val rowLeft = composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.left
+                val rowRight = composeRule.onNodeWithTag("action_share_button").fetchSemanticsNode().boundsInRoot.right
+
+                // Tapping Hide expands across the full bottom row without showing a Cancel button
+                composeRule.onNodeWithTag("action_toggle_hidden").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_hide_confirm").fetchSemanticsNodes().isNotEmpty()
+                }
+                val confirmHideBounds = composeRule.onNodeWithTag("action_hide_confirm")
+                    .fetchSemanticsNode().boundsInRoot
+                assertEquals(rowLeft, confirmHideBounds.left, 2f)
+                assertEquals(rowRight, confirmHideBounds.right, 2f)
+                composeRule.onNodeWithText("Hide 2 items?").assertIsDisplayed()
+                composeRule.onNodeWithText("Cancel").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_delete_cancel").assertDoesNotExist()
+
+                composeRule.onNodeWithTag("action_hide_confirm").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("action_hide_confirm").fetchSemanticsNodes().isEmpty() &&
+                        composeRule.onAllNodesWithText("first.txt").fetchSemanticsNodes().isEmpty() &&
+                        composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isEmpty()
+                }
+                composeRule.mainClock.advanceTimeBy(4_500L)
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("Hidden 2 items").fetchSemanticsNodes().isEmpty() &&
+                        composeRule.onAllNodesWithText("remove_me.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("remove_me.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("selection_fab").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_delete").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                val deleteRowLeft = composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.left
+                val deleteRowRight = composeRule.onNodeWithTag("action_share_button").fetchSemanticsNode().boundsInRoot.right
+
+                composeRule.onNodeWithTag("action_delete").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_delete_confirm").fetchSemanticsNodes().isNotEmpty()
+                }
+                val confirmDeleteBounds = composeRule.onNodeWithTag("action_delete_confirm")
+                    .fetchSemanticsNode().boundsInRoot
+                assertEquals(deleteRowLeft, confirmDeleteBounds.left, 2f)
+                assertEquals(deleteRowRight, confirmDeleteBounds.right, 2f)
+                composeRule.onNodeWithText("Delete this item?").assertIsDisplayed()
+                composeRule.onNodeWithText("Cancel").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_delete_cancel").assertDoesNotExist()
+
+                composeRule.onNodeWithTag("action_delete_confirm").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    !deleteTarget.exists() &&
+                        composeRule.onAllNodesWithText("remove_me.txt").fetchSemanticsNodes().isEmpty()
+                }
+                assertFalse(deleteTarget.exists())
+            }
+        } finally {
+            runBlocking { RoverPreferences(app).clearHiddenItemsForStorage("internal") }
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun archiveOperationShowsInOperationsIndicatorModalAndCreatesZip() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internal = StorageVolumeInfo(
+            id = "internal",
+            name = "Internal storage",
+            kind = StorageKind.INTERNAL,
+            rootPath = app.fileBrowserRepository.localEngine.getInternalRoot().absolutePath
+        )
+        val workspace = File(internal.rootPath, "ArchiveOpsTest_${System.currentTimeMillis()}").apply { mkdirs() }
+        File(workspace, "chapter.txt").writeText("hello archive progress")
+
+        try {
+            // Verify an active archive operation surfaces in the header indicator and operations modal
+            val syntheticWorkId = java.util.UUID.randomUUID()
+            app.activeTransferTracker.register(
+                ActiveTransferInfo(
+                    id = syntheticWorkId.toString(),
+                    workId = syntheticWorkId,
+                    entries = listOf(
+                        BrowserEntry(
+                            id = "c1",
+                            name = "chapter.txt",
+                            path = File(workspace, "chapter.txt").absolutePath,
+                            isDirectory = false,
+                            sizeBytes = 22L,
+                            createdAtMs = 1L,
+                            lastModifiedMs = 1L,
+                            lastAccessedMs = 1L,
+                            mimeType = "text/plain",
+                            extension = "txt",
+                            storageId = internal.id,
+                            storageKind = StorageKind.INTERNAL
+                        )
+                    ),
+                    originStorage = internal,
+                    originSubfolder = workspace.name,
+                    destination = BrowserLocation.Directory(internal, workspace.name),
+                    isMove = false,
+                    archiveName = "PreviewBundle.zip"
+                )
+            )
+
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("home_transfer_progress_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("home_transfer_progress_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("transfers_modal_sheet").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("transfer_primary_text_$syntheticWorkId")
+                    .assertTextEquals("PreviewBundle.zip")
+                composeRule.onNodeWithTag("cancel_transfer_button_$syntheticWorkId").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("transfers_modal_sheet").fetchSemanticsNodes().isEmpty()
+                }
+
+                // Now trigger an actual ZIP archive via context menu -> creates chapter.zip through TransferWorker
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("chapter.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("chapter.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("selection_fab").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_compress").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("action_compress").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithText("Compress").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("Compress").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    File(workspace, "chapter.zip").exists() &&
+                        app.activeTransferTracker.transfers.value.isEmpty()
+                }
+                assertTrue(File(workspace, "chapter.zip").exists())
             }
         } finally {
             workspace.deleteRecursively()

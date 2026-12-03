@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -85,7 +87,16 @@ class MainActivity : ComponentActivity() {
                     if (!storageGranted) hasDeniedOnce = true
                 }
 
-                val viewModel: RoverViewModel = viewModel()
+                val hostApplication = this@MainActivity.application
+                val viewModelFactory = remember(hostApplication) {
+                    object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                            return RoverViewModel(hostApplication) as T
+                        }
+                    }
+                }
+                val viewModel: RoverViewModel = viewModel(factory = viewModelFactory)
 
                 val safTreeLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocumentTree()
@@ -191,7 +202,7 @@ class MainActivity : ComponentActivity() {
                             onUpdateShortcuts = viewModel::updateShortcuts,
                             onRemovePinnedFavorite = viewModel::removePinnedFavorite,
                             onToggleEntryFavorite = viewModel::toggleFavoriteForEntry,
-                            onToggleEntryHidden = viewModel::toggleHiddenForEntry,
+                            onToggleEntriesHidden = viewModel::toggleHiddenForEntries,
                             onToggleSelection = viewModel::toggleSelection,
                             onSetSelection = viewModel::setSelection,
                             onSelectAll = viewModel::selectAll,
@@ -203,6 +214,7 @@ class MainActivity : ComponentActivity() {
                             onCompressEntries = viewModel::compressSelected,
                             onExtractArchive = viewModel::extractSelectedArchive,
                             onTransferEntries = viewModel::transferSelected,
+                            onCancelTransfer = viewModel::cancelTransfer,
                             onShareEntries = viewModel::shareEntries,
                             onOpenSingleFile = viewModel::openSingleFile,
                             loadFolderChildren = viewModel::loadFolderPickerChildren,

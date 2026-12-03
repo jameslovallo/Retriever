@@ -85,7 +85,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.Scaffold
@@ -96,6 +98,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -152,6 +155,7 @@ import com.example.model.SearchStorageGroup
 import com.example.model.ShortcutType
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
+import com.example.transfer.ActiveTransferInfo
 import com.example.ui.FileBrowserState
 import com.example.ui.computeNavigationDrawerState
 import com.example.ui.components.BatchRenameSheet
@@ -162,10 +166,12 @@ import com.example.ui.components.FileDragDropTarget
 import com.example.ui.components.FileSortModalSheet
 import com.example.ui.components.FileThumbnailBox
 import com.example.ui.components.FolderDestinationSheet
+import com.example.ui.components.HeaderTransferProgressButton
 import com.example.ui.components.ProviderIcon
 import com.example.ui.components.SelectionActionsSheet
 import com.example.ui.components.ShortcutCustomizeSheet
 import com.example.ui.components.StorageIcon
+import com.example.ui.components.TransfersModalSheet
 import com.example.ui.components.animateGhostCoalesce
 import com.example.ui.components.calculateEdgeAutoScrollDeltaPx
 import com.example.ui.components.canDropEntriesIntoDirectory
@@ -250,7 +256,7 @@ fun FilesBrowserScreen(
     onUpdateShortcuts: (List<ShortcutType>) -> Unit,
     onRemovePinnedFavorite: (String) -> Unit,
     onToggleEntryFavorite: (BrowserEntry) -> Unit,
-    onToggleEntryHidden: (BrowserEntry) -> Unit,
+    onToggleEntriesHidden: (List<BrowserEntry>) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSetSelection: (Set<String>) -> Unit,
     onSelectAll: () -> Unit,
@@ -271,6 +277,7 @@ fun FilesBrowserScreen(
     onCloseModalDrawer: () -> Unit,
     onDragNavigate: (BrowserLocation) -> Unit = {},
     onDropEntries: (List<BrowserEntry>, BrowserLocation.Directory) -> Unit = { _, _ -> },
+    onCancelTransfer: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -286,6 +293,7 @@ fun FilesBrowserScreen(
     var showSortSheet by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var showActionsSheet by remember { mutableStateOf(false) }
+    var showTransfersSheet by remember { mutableStateOf(false) }
     var breadcrumbActionTarget by remember { mutableStateOf<BrowserEntry?>(null) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showBatchRenameSheet by remember { mutableStateOf(false) }
@@ -665,6 +673,13 @@ fun FilesBrowserScreen(
                                     )
                                 }
                             } else if (isHome && !drawerState.isDrawerPinnedNextToFiles) {
+                                if (state.activeTransfers.isNotEmpty()) {
+                                    HeaderTransferProgressButton(
+                                        activeTransfers = state.activeTransfers,
+                                        onClick = { showTransfersSheet = true },
+                                        modifier = Modifier.testTag("home_transfer_progress_button")
+                                    )
+                                }
                                 IconButton(
                                     onClick = { onToggleSearchActive(true) },
                                     modifier = Modifier.testTag("home_search_button")
@@ -897,7 +912,9 @@ fun FilesBrowserScreen(
                             dragController = dragController,
                             isDrawerContainer = true,
                             topBarBottomInRootPx = topBarBottomInRootPx,
-                            onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it }
+                            onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it },
+                            activeTransfers = state.activeTransfers,
+                            onOpenTransfersModal = { showTransfersSheet = true }
                         )
                     }
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -1016,7 +1033,9 @@ fun FilesBrowserScreen(
                                 dragController = dragController,
                                 isDrawerContainer = true,
                                 topBarBottomInRootPx = topBarBottomInRootPx,
-                                onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it }
+                                onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it },
+                                activeTransfers = state.activeTransfers,
+                                onOpenTransfersModal = { showTransfersSheet = true }
                             )
                         }
                     }
@@ -1102,12 +1121,7 @@ fun FilesBrowserScreen(
             isSingleFavorited = single?.let { state.isEntryFavorited(it) } == true,
             areSelectedHidden = activeActionEntries.all { state.isEntryHidden(it) },
             onToggleFavorite = { single?.let(onToggleEntryFavorite) },
-            onToggleHidden = {
-                val shouldHide = activeActionEntries.any { !state.isEntryHidden(it) }
-                activeActionEntries
-                    .filter { state.isEntryHidden(it) != shouldHide }
-                    .forEach(onToggleEntryHidden)
-            },
+            onToggleHidden = { onToggleEntriesHidden(activeActionEntries) },
             onShare = { onShareEntries(activeActionEntries) },
             onRenameSingle = { newName -> single?.let { onRenameEntry(it, newName) } },
             onBatchRename = { showBatchRenameSheet = true },
@@ -1181,6 +1195,14 @@ fun FilesBrowserScreen(
             )
         }
     }
+
+    if (showTransfersSheet && state.activeTransfers.isNotEmpty()) {
+        TransfersModalSheet(
+            activeTransfers = state.activeTransfers,
+            onCancelTransfer = onCancelTransfer,
+            onDismiss = { showTransfersSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -1253,6 +1275,8 @@ private fun HomeNavigationContent(
     isDrawerContainer: Boolean = false,
     topBarBottomInRootPx: Float = 0f,
     onSidebarAutoScrollingChange: (Boolean) -> Unit = {},
+    activeTransfers: List<ActiveTransferInfo> = emptyList(),
+    onOpenTransfersModal: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1357,14 +1381,25 @@ private fun HomeNavigationContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(
-                            onClick = { onToggleSearchActive(true) },
-                            modifier = Modifier.testTag("${tagPrefix}search_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = stringResource(R.string.search_files_hint)
-                            )
+                            if (activeTransfers.isNotEmpty()) {
+                                HeaderTransferProgressButton(
+                                    activeTransfers = activeTransfers,
+                                    onClick = onOpenTransfersModal,
+                                    modifier = Modifier.testTag("${tagPrefix}transfer_progress_button")
+                                )
+                            }
+                            IconButton(
+                                onClick = { onToggleSearchActive(true) },
+                                modifier = Modifier.testTag("${tagPrefix}search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = stringResource(R.string.search_files_hint)
+                                )
+                            }
                         }
                     }
                 }
@@ -2675,6 +2710,7 @@ private fun DirectoryEntriesView(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SingleInputDialog(
     title: String,
@@ -2684,30 +2720,57 @@ private fun SingleInputDialog(
     onDismiss: () -> Unit
 ) {
     var value by remember(initialValue) { mutableStateOf(initialValue) }
-    AlertDialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             OutlinedTextField(
                 value = value,
                 onValueChange = { value = it },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("single_input_field")
             )
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(value) },
-                enabled = value.isNotBlank()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(confirmLabel)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onConfirm(value) },
+                    enabled = value.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("single_input_confirm")
+                ) {
+                    Text(confirmLabel)
+                }
             }
         }
-    )
+    }
 }

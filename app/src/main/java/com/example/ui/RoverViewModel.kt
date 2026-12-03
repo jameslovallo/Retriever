@@ -46,8 +46,10 @@ import com.example.model.StorageVolumeInfo
 import com.example.model.isSystemUtilityFileName
 import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
+import com.example.transfer.ActiveTransferInfo
 import com.example.transfer.TransferRequestStore
 import com.example.transfer.TransferWorker
+import com.example.transfer.resolveOriginStorageAndSubfolder
 import com.example.ui.components.filterDroppableEntries
 import com.example.viewer.FileViewerRepository
 import com.example.viewer.FileViewerState
@@ -130,6 +132,7 @@ data class FileBrowserState(
     val showHidden: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
     val isBusy: Boolean = false,
+    val activeTransfers: List<ActiveTransferInfo> = emptyList(),
     val isSearchActive: Boolean = false,
     val searchQuery: String = "",
     val searchGroups: List<SearchStorageGroup> = emptyList(),
@@ -217,6 +220,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     val fileBrowserRepository: FileBrowserRepository = app.fileBrowserRepository
     val fileViewerRepository: FileViewerRepository = app.fileViewerRepository
     val thumbnailManager: ThumbnailManager = app.thumbnailManager
+    private val activeTransferTracker = app.activeTransferTracker
     private val preferences = RoverPreferences(application)
 
     private val _allProviders = MutableStateFlow(RcloneProviderCatalog.allProviders)
@@ -285,10 +289,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val browserUiFlow = combine(
         browserCoreFlow,
         browserOptionsFlow,
-        combine(_selectedIds, _isFileBusy) { sel, busy -> sel to busy },
+        combine(_selectedIds, _isFileBusy, activeTransferTracker.transfers) { sel, busy, transfers ->
+            Triple(sel, busy, transfers)
+        },
         globalSearchUiFlow,
         _drawerState
-    ) { core, opts, selBusy, searchTuple, drawer ->
+    ) { core, opts, selBusyTransfers, searchTuple, drawer ->
         val (loc, shortcuts, pinned) = core.first
         val (storages, safStatus, entriesLoading) = core.second
         val (entries, loading) = entriesLoading
@@ -296,7 +302,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val sortCfg = opts.sortConfig
         val showHidden = opts.showHidden
         val hiddenItems = opts.hiddenItems
-        val (selected, busy) = selBusy
+        val (selected, busy, transfers) = selBusyTransfers
         val (searchActive, searchQuery, groupsSearching) = searchTuple
         val (groups, searching) = groupsSearching
         val visibleEntries = if (showHidden) {
@@ -337,6 +343,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             showHidden = showHidden,
             selectedIds = selected,
             isBusy = busy,
+            activeTransfers = transfers,
             isSearchActive = searchActive,
             searchQuery = searchQuery,
             searchGroups = visibleSearchGroups,
@@ -895,20 +902,33 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleHiddenForEntry(entry: BrowserEntry) {
-        val hiddenItem = HiddenItem(
-            storageId = entry.storageId,
-            storageKind = entry.storageKind,
-            path = entry.path,
-            isDirectory = entry.isDirectory
-        )
-        val isHidden = uiState.value.browser.isEntryHidden(entry)
-        viewModelScope.launch {
-            preferences.setHiddenItem(hiddenItem, hidden = !isHidden)
+        toggleHiddenForEntries(listOf(entry))
+    }
+
+    fun toggleHiddenForEntries(entries: List<BrowserEntry>) {
+        if (entries.isEmpty()) return
+        val shouldHide = entries.any { !uiState.value.browser.isEntryHidden(it) }
+        val targetEntries = entries.filter { uiState.value.browser.isEntryHidden(it) != shouldHide }
+        if (targetEntries.isEmpty()) {
             _selectedIds.value = emptySet()
-            _statusMessage.value = if (isHidden) {
-                "Shown \"${entry.name}\""
+            return
+        }
+        val items = targetEntries.map { entry ->
+            HiddenItem(
+                storageId = entry.storageId,
+                storageKind = entry.storageKind,
+                path = entry.path,
+                isDirectory = entry.isDirectory
+            )
+        }
+        _selectedIds.value = emptySet()
+        viewModelScope.launch {
+            preferences.setHiddenItems(items, hidden = shouldHide)
+            _statusMessage.value = if (targetEntries.size == 1) {
+                val name = targetEntries.first().name
+                if (shouldHide) "Hidden \"$name\"" else "Shown \"$name\""
             } else {
-                "Hidden \"${entry.name}\""
+                if (shouldHide) "Hidden ${targetEntries.size} items" else "Shown ${targetEntries.size} items"
             }
         }
     }
@@ -1009,19 +1029,80 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun compressSelected(entries: List<BrowserEntry>, archiveName: String) {
-        val dirLoc = _location.value as? BrowserLocation.Directory
         viewModelScope.launch {
-            _isFileBusy.value = true
-            val res = fileBrowserRepository.compressEntries(entries, archiveName, dirLoc)
-            _isFileBusy.value = false
-            res.fold(
-                onSuccess = { count ->
-                    _selectedIds.value = emptySet()
-                    _statusMessage.value = "Archived $count file(s)"
-                    refreshCurrentLocation()
-                },
-                onFailure = { _statusMessage.value = it.message ?: "Archive failed" }
-            )
+            if (entries.isEmpty()) return@launch
+            var registeredWorkId: java.util.UUID? = null
+            try {
+                val browserState = uiState.value.browser
+                val (originStorage, originSubfolder) = resolveOriginStorageAndSubfolder(
+                    entry = entries.first(),
+                    storages = browserState.storages,
+                    currentLocation = browserState.location
+                )
+                val cleanZipName = com.example.files.LocalStorageEngine.sanitizeName(archiveName).let {
+                    if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip"
+                }
+                val destination = (_location.value as? BrowserLocation.Directory)
+                    ?: BrowserLocation.Directory(originStorage, originSubfolder)
+                val workManager = WorkManager.getInstance(getApplication())
+                val requestId = TransferRequestStore.save(
+                    context = getApplication(),
+                    entries = entries,
+                    destination = destination,
+                    isMove = false,
+                    archiveName = cleanZipName
+                )
+                val requestPath = TransferRequestStore.path(getApplication(), requestId)
+                val request = OneTimeWorkRequestBuilder<TransferWorker>()
+                    .setInputData(
+                        workDataOf(
+                            TransferWorker.KEY_REQUEST_ID to requestId,
+                            TransferWorker.KEY_REQUEST_PATH to requestPath
+                        )
+                    )
+                    .build()
+                registeredWorkId = request.id
+                activeTransferTracker.register(
+                    ActiveTransferInfo(
+                        id = request.id.toString(),
+                        workId = request.id,
+                        entries = entries,
+                        originStorage = originStorage,
+                        originSubfolder = originSubfolder,
+                        destination = destination,
+                        isMove = false,
+                        archiveName = cleanZipName
+                    )
+                )
+                _selectedIds.value = emptySet()
+                workManager.enqueue(request)
+                val info = workManager.getWorkInfoByIdFlow(request.id)
+                    .first { it?.state?.isFinished == true }
+                    ?: error("Archive worker returned no result")
+
+                activeTransferTracker.remove(request.id)
+                when (info.state) {
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        val count = info.outputData.getInt(TransferWorker.KEY_COMPLETED_COUNT, 0)
+                        _statusMessage.value = "Archived $count file(s)"
+                        refreshCurrentLocation()
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> {
+                        _statusMessage.value = "Archive cancelled"
+                        refreshCurrentLocation()
+                    }
+                    else -> {
+                        _statusMessage.value =
+                            info.outputData.getString(TransferWorker.KEY_ERROR) ?: "Archive failed"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                registeredWorkId?.let { activeTransferTracker.remove(it) }
+                throw cancelled
+            } catch (error: Exception) {
+                registeredWorkId?.let { activeTransferTracker.remove(it) }
+                _statusMessage.value = error.message ?: "Archive failed"
+            }
         }
     }
 
@@ -1050,9 +1131,15 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     fun transferSelected(entries: List<BrowserEntry>, destination: BrowserLocation.Directory, isMove: Boolean) {
         viewModelScope.launch {
-            _isFileBusy.value = true
+            if (entries.isEmpty()) return@launch
+            var registeredWorkId: java.util.UUID? = null
             try {
-                if (entries.isEmpty()) return@launch
+                val browserState = uiState.value.browser
+                val (originStorage, originSubfolder) = resolveOriginStorageAndSubfolder(
+                    entry = entries.first(),
+                    storages = browserState.storages,
+                    currentLocation = browserState.location
+                )
                 val workManager = WorkManager.getInstance(getApplication())
                 val requestId = TransferRequestStore.save(getApplication(), entries, destination, isMove)
                 val requestPath = TransferRequestStore.path(getApplication(), requestId)
@@ -1064,29 +1151,55 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     )
                     .build()
+                registeredWorkId = request.id
+                activeTransferTracker.register(
+                    ActiveTransferInfo(
+                        id = request.id.toString(),
+                        workId = request.id,
+                        entries = entries,
+                        originStorage = originStorage,
+                        originSubfolder = originSubfolder,
+                        destination = destination,
+                        isMove = isMove
+                    )
+                )
+                _selectedIds.value = emptySet()
                 workManager.enqueue(request)
                 val info = workManager.getWorkInfoByIdFlow(request.id)
                     .first { it?.state?.isFinished == true }
                     ?: error("Transfer worker returned no result")
 
-                if (info.state == androidx.work.WorkInfo.State.SUCCEEDED) {
-                    val count = info.outputData.getInt(TransferWorker.KEY_COMPLETED_COUNT, 0)
-                    _selectedIds.value = emptySet()
-                    _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
-                    if (isMove) adjustLocationAfterDirectoriesRemoved(entries)
-                    refreshCurrentLocation()
-                } else {
-                    _statusMessage.value =
-                        info.outputData.getString(TransferWorker.KEY_ERROR) ?: "Transfer failed"
+                activeTransferTracker.remove(request.id)
+                when (info.state) {
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        val count = info.outputData.getInt(TransferWorker.KEY_COMPLETED_COUNT, 0)
+                        _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
+                        if (isMove) adjustLocationAfterDirectoriesRemoved(entries)
+                        refreshCurrentLocation()
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> {
+                        _statusMessage.value = "Transfer cancelled"
+                        refreshCurrentLocation()
+                    }
+                    else -> {
+                        _statusMessage.value =
+                            info.outputData.getString(TransferWorker.KEY_ERROR) ?: "Transfer failed"
+                    }
                 }
             } catch (cancelled: CancellationException) {
+                registeredWorkId?.let { activeTransferTracker.remove(it) }
                 throw cancelled
             } catch (error: Exception) {
+                registeredWorkId?.let { activeTransferTracker.remove(it) }
                 _statusMessage.value = error.message ?: "Transfer failed"
-            } finally {
-                _isFileBusy.value = false
             }
         }
+    }
+
+    fun cancelTransfer(transferId: String) {
+        val transfer = activeTransferTracker.findById(transferId) ?: return
+        WorkManager.getInstance(getApplication()).cancelWorkById(transfer.workId)
+        activeTransferTracker.remove(transfer.workId)
     }
 
     private fun entryRelativePath(entry: BrowserEntry, storage: StorageVolumeInfo): String {

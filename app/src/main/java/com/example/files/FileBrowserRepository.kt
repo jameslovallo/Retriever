@@ -17,6 +17,8 @@ import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -319,18 +321,20 @@ class FileBrowserRepository(
     suspend fun compressEntries(
         entries: List<BrowserEntry>,
         archiveName: String,
-        targetDirectory: BrowserLocation.Directory?
+        targetDirectory: BrowserLocation.Directory?,
+        onProgress: suspend (completed: Int, total: Int) -> Unit = { _, _ -> }
     ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             if (entries.isEmpty()) error("No files selected")
             val cleanZipName = LocalStorageEngine.sanitizeName(archiveName).let {
                 if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip"
             }
 
             val stageDir = File(context.cacheDir, "zip_stage_${System.currentTimeMillis()}").apply { mkdirs() }
-            try {
+            val count = try {
                 val sourceFiles = mutableListOf<File>()
                 for (entry in entries) {
+                    currentCoroutineContext().ensureActive()
                     when (entry.storageKind) {
                         StorageKind.REMOTE -> if (!entry.isDirectory) {
                             remoteRepository.prepareLocalReadFileSync(entry.id)?.let { staged ->
@@ -360,7 +364,12 @@ class FileBrowserRepository(
                 when (destKind) {
                     StorageKind.REMOTE -> {
                         val tempZip = File(stageDir, cleanZipName)
-                        val count = localEngine.createZipArchive(sourceFiles, tempZip).getOrThrow()
+                        val archivedCount = localEngine.createZipArchiveWithProgress(
+                            sourceFiles,
+                            tempZip,
+                            onProgress
+                        ).getOrThrow()
+                        currentCoroutineContext().ensureActive()
                         val remoteId = destStorage?.remoteId ?: entries.first().remoteId ?: error("Remote not found")
                         val relDir = targetDirectory?.relativePath?.trim('/').orEmpty()
                         val targetRel = if (relDir.isEmpty()) cleanZipName else "$relDir/$cleanZipName"
@@ -368,11 +377,16 @@ class FileBrowserRepository(
                         val stagingWrite = remoteRepository.prepareLocalWriteFileSync(docId) ?: error("Cannot stage ZIP")
                         tempZip.copyTo(stagingWrite, overwrite = true)
                         remoteRepository.commitLocalWriteSync(docId, stagingWrite)
-                        count
+                        archivedCount
                     }
                     StorageKind.SAF_TREE -> {
                         val tempZip = File(stageDir, cleanZipName)
-                        val count = localEngine.createZipArchive(sourceFiles, tempZip).getOrThrow()
+                        val archivedCount = localEngine.createZipArchiveWithProgress(
+                            sourceFiles,
+                            tempZip,
+                            onProgress
+                        ).getOrThrow()
+                        currentCoroutineContext().ensureActive()
                         val treeUri = destStorage?.treeUri ?: entries.first().treeUri ?: error("Drive folder not linked")
                         val parentDocId = targetDirectory?.safTrail?.lastOrNull()?.first
                             ?: targetDirectory?.relativePath?.takeIf { it.isNotBlank() }
@@ -384,7 +398,7 @@ class FileBrowserRepository(
                             "application/zip",
                             tempZip
                         ).getOrThrow()
-                        count
+                        archivedCount
                     }
                     StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
                         val outDir = if (targetDirectory != null) {
@@ -393,12 +407,21 @@ class FileBrowserRepository(
                             File(entries.first().path).parentFile ?: localEngine.getInternalRoot()
                         }
                         val outZip = uniqueLocalFile(outDir, cleanZipName)
-                        localEngine.createZipArchive(sourceFiles, outZip).getOrThrow()
+                        localEngine.createZipArchiveWithProgress(
+                            sourceFiles,
+                            outZip,
+                            onProgress
+                        ).getOrThrow()
                     }
                 }
             } finally {
                 stageDir.deleteRecursively()
             }
+            Result.success(count)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
         }
     }
 
@@ -469,6 +492,7 @@ class FileBrowserRepository(
             var count = 0
             val dstKind = destination.storage.kind
             for (index in entries.indices) {
+                currentCoroutineContext().ensureActive()
                 val entry = entries[index]
                 val srcKind = entry.storageKind
                 val ok = when {
@@ -748,7 +772,8 @@ class FileBrowserRepository(
         }
     }
 
-    private fun uploadLocalDirectoryToRemote(localDir: File, remoteId: String, remoteRel: String) {
+    private suspend fun uploadLocalDirectoryToRemote(localDir: File, remoteId: String, remoteRel: String) {
+        currentCoroutineContext().ensureActive()
         val parentRel = remoteRel.substringBeforeLast('/', "")
         val dirName = remoteRel.substringAfterLast('/')
         remoteRepository.createSafDocumentSync(
@@ -757,6 +782,7 @@ class FileBrowserRepository(
             displayName = dirName
         )
         localDir.listFiles()?.forEach { child ->
+            currentCoroutineContext().ensureActive()
             val childRel = "$remoteRel/${child.name}"
             if (child.isDirectory) {
                 uploadLocalDirectoryToRemote(child, remoteId, childRel)
@@ -771,9 +797,11 @@ class FileBrowserRepository(
         }
     }
 
-    private fun downloadRemoteDirectoryToLocal(remoteDirDocId: String, localDestDir: File) {
+    private suspend fun downloadRemoteDirectoryToLocal(remoteDirDocId: String, localDestDir: File) {
+        currentCoroutineContext().ensureActive()
         val children = remoteRepository.listSafChildrenSync(remoteDirDocId)
         for (child in children) {
+            currentCoroutineContext().ensureActive()
             if (child.isDirectory) {
                 val sub = File(localDestDir, child.name).apply { mkdirs() }
                 downloadRemoteDirectoryToLocal(child.documentId, sub)

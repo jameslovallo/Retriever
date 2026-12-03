@@ -81,12 +81,17 @@ class RoverPreferences(private val context: Context) {
     }
 
     suspend fun setHiddenItem(item: HiddenItem, hidden: Boolean) {
+        setHiddenItems(listOf(item), hidden)
+    }
+
+    suspend fun setHiddenItems(items: List<HiddenItem>, hidden: Boolean) {
+        if (items.isEmpty()) return
         context.roverDataStore.edit { prefs ->
             val current = decodeHiddenItems(prefs[keyHiddenItems].orEmpty())
-            val updated = current.filterNot {
-                it.identifies(item.storageId, item.storageKind, item.path)
+            val updated = current.filterNot { existing ->
+                items.any { target -> existing.identifies(target.storageId, target.storageKind, target.path) }
             }.toMutableSet()
-            if (hidden) updated += item
+            if (hidden) updated.addAll(items)
             prefs[keyHiddenItems] = encodeHiddenItems(updated)
         }
     }

@@ -9,11 +9,14 @@ import androidx.work.WorkManager
 import com.example.data.RemoteRepository
 import com.example.files.FileBrowserRepository
 import com.example.files.ThumbnailManager
+import com.example.transfer.ActiveTransferTracker
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 open class RoverApplication : Application(), Configuration.Provider {
 
     val oauthCompletedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
+    val activeTransferTracker = ActiveTransferTracker()
 
     val repository: RemoteRepository by lazy {
         RemoteRepository(applicationContext)

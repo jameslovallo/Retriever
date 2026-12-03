@@ -9,6 +9,11 @@ import com.example.model.HiddenItem
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.model.isSystemUtilityFileName
+import com.example.transfer.ActiveTransferInfo
+import com.example.transfer.ActiveTransferTracker
+import com.example.transfer.formatTransferEndpointLabel
+import com.example.transfer.resolveDirectorySubfolder
+import com.example.transfer.resolveOriginStorageAndSubfolder
 import com.example.ui.components.calculateEdgeAutoScrollDeltaPx
 import com.example.ui.components.canDropEntriesIntoDirectory
 import com.example.ui.components.computeStorageUsageFraction
@@ -18,6 +23,7 @@ import com.example.ui.computeNavigationDrawerState
 import com.example.ui.screens.shouldUsePersistentSidebar
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.UUID
 
 /**
  * Example local unit test, which will execute on the development machine (host).
@@ -282,5 +288,126 @@ class ExampleUnitTest {
     val strongDown = calculateEdgeAutoScrollDeltaPx(Offset(250f, 890f), viewport, edgeZone, minStep, maxStep)
     assertTrue(gentleDown > 0f)
     assertTrue(strongDown > gentleDown)
+  }
+
+  @Test
+  fun transferEndpointFormattingOmitsSlashAtRootAndIncludesSubfolder() {
+    assertEquals("Internal storage", formatTransferEndpointLabel("Internal storage", ""))
+    assertEquals("Internal storage", formatTransferEndpointLabel("Internal storage", "/"))
+    assertEquals("Internal storage/Docs", formatTransferEndpointLabel("Internal storage", "Docs"))
+    assertEquals("Drive/Work/2026", formatTransferEndpointLabel("Drive", "/Work/2026/"))
+
+    val internal = StorageVolumeInfo(
+      id = "internal",
+      name = "Internal storage",
+      kind = StorageKind.INTERNAL,
+      rootPath = "/storage/emulated/0"
+    )
+    val remote = StorageVolumeInfo(
+      id = "remote:drive",
+      name = "Drive",
+      kind = StorageKind.REMOTE,
+      remoteId = "drive"
+    )
+    val safDrive = StorageVolumeInfo(
+      id = "drive_saf",
+      name = "Google Drive",
+      kind = StorageKind.SAF_TREE
+    )
+
+    val rootFile = BrowserEntry(
+      id = "1",
+      name = "readme.txt",
+      path = "/storage/emulated/0/readme.txt",
+      isDirectory = false,
+      sizeBytes = 10L,
+      createdAtMs = 1L,
+      lastModifiedMs = 1L,
+      lastAccessedMs = 1L,
+      mimeType = "text/plain",
+      extension = "txt",
+      storageId = "internal",
+      storageKind = StorageKind.INTERNAL
+    )
+    val nestedRemoteFile = rootFile.copy(
+      id = "2",
+      name = "slides.pdf",
+      path = "Projects/Q4/slides.pdf",
+      storageId = "remote:drive",
+      storageKind = StorageKind.REMOTE,
+      remoteId = "drive"
+    )
+
+    assertEquals(internal to "", resolveOriginStorageAndSubfolder(rootFile, listOf(internal, remote), BrowserLocation.Home))
+    assertEquals(remote to "Projects/Q4", resolveOriginStorageAndSubfolder(nestedRemoteFile, listOf(internal, remote), BrowserLocation.Home))
+    assertEquals("Invoices/2026", resolveDirectorySubfolder(BrowserLocation.Directory(safDrive, safTrail = listOf("d1" to "Invoices", "d2" to "2026"))))
+  }
+
+  @Test
+  fun activeTransferTrackerTracksProgressLabelsAndCancellation() {
+    val internal = StorageVolumeInfo(id = "internal", name = "Internal storage", kind = StorageKind.INTERNAL)
+    val remote = StorageVolumeInfo(id = "remote:box", name = "Box", kind = StorageKind.REMOTE, remoteId = "box")
+    val entries = listOf(
+      BrowserEntry("e1", "first.jpg", "/first.jpg", false, 10L, 1L, 1L, 1L, "image/jpeg", "jpg", "internal", StorageKind.INTERNAL),
+      BrowserEntry("e2", "second.jpg", "/second.jpg", false, 10L, 1L, 1L, 1L, "image/jpeg", "jpg", "internal", StorageKind.INTERNAL)
+    )
+    val workId = UUID.randomUUID()
+    val info = ActiveTransferInfo(
+      id = workId.toString(),
+      workId = workId,
+      entries = entries,
+      originStorage = internal,
+      originSubfolder = "Camera",
+      destination = BrowserLocation.Directory(remote, "Backup"),
+      isMove = false
+    )
+
+    val tracker = ActiveTransferTracker()
+    tracker.register(info)
+    assertEquals("first.jpg (+1)", tracker.transfers.value.single().primaryLabel)
+    assertEquals("Internal storage/Camera", tracker.transfers.value.single().originLabel)
+    assertEquals("Box/Backup", tracker.transfers.value.single().destinationLabel)
+    assertNull(tracker.transfers.value.single().progressFraction)
+
+    tracker.updateProgress(workId, completed = 1, total = 2, currentEntryIndex = 1)
+    assertEquals("second.jpg (+1)", tracker.transfers.value.single().primaryLabel)
+    assertEquals(0.5f, tracker.transfers.value.single().progressFraction!!, 0.001f)
+
+    tracker.remove(workId)
+    assertTrue(tracker.transfers.value.isEmpty())
+  }
+
+  @Test
+  fun activeTransferTrackerFormatsArchiveOperations() {
+    val internal = StorageVolumeInfo(id = "internal", name = "Internal storage", kind = StorageKind.INTERNAL)
+    val entries = listOf(
+      BrowserEntry("e1", "first.jpg", "/first.jpg", false, 10L, 1L, 1L, 1L, "image/jpeg", "jpg", "internal", StorageKind.INTERNAL),
+      BrowserEntry("e2", "second.jpg", "/second.jpg", false, 10L, 1L, 1L, 1L, "image/jpeg", "jpg", "internal", StorageKind.INTERNAL)
+    )
+    val workId = UUID.randomUUID()
+    val tracker = ActiveTransferTracker()
+    tracker.register(
+      ActiveTransferInfo(
+        id = workId.toString(),
+        workId = workId,
+        entries = entries,
+        originStorage = internal,
+        originSubfolder = "Photos",
+        destination = BrowserLocation.Directory(internal, "Photos"),
+        isMove = false,
+        archiveName = "Trip.zip"
+      )
+    )
+
+    val active = tracker.transfers.value.single()
+    assertTrue(active.isArchive)
+    assertEquals("Trip.zip", active.primaryLabel)
+    assertEquals("Internal storage/Photos", active.originLabel)
+    assertEquals("Internal storage/Photos", active.destinationLabel)
+    assertNull(active.progressFraction)
+
+    tracker.updateProgress(workId, completed = 1, total = 2, currentEntryIndex = 0)
+    assertEquals("Trip.zip", tracker.transfers.value.single().primaryLabel)
+    assertEquals(0.5f, tracker.transfers.value.single().progressFraction!!, 0.001f)
   }
 }

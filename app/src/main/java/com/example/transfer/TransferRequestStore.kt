@@ -14,7 +14,8 @@ import java.util.UUID
 internal data class PendingTransfer(
     val entries: List<BrowserEntry>,
     val destination: BrowserLocation.Directory,
-    val isMove: Boolean
+    val isMove: Boolean,
+    val archiveName: String? = null
 )
 
 internal object TransferRequestStore {
@@ -22,7 +23,8 @@ internal object TransferRequestStore {
         context: Context,
         entries: List<BrowserEntry>,
         destination: BrowserLocation.Directory,
-        isMove: Boolean
+        isMove: Boolean,
+        archiveName: String? = null
     ): String {
         val id = UUID.randomUUID().toString()
         val payload = JSONObject()
@@ -36,6 +38,7 @@ internal object TransferRequestStore {
                     }
                 }))
             .put("isMove", isMove)
+            .putNullable("archiveName", archiveName)
         requestFile(context, id).writeText(payload.toString())
         return id
     }
@@ -58,7 +61,8 @@ internal object TransferRequestStore {
                 relativePath = destinationJson.getString("relativePath"),
                 safTrail = safTrail
             ),
-            isMove = payload.getBoolean("isMove")
+            isMove = payload.getBoolean("isMove"),
+            archiveName = payload.nullableString("archiveName")
         )
     }
 

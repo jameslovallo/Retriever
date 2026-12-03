@@ -12,6 +12,9 @@ import com.example.model.ShortcutType
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.rclone.RcloneEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -417,6 +420,74 @@ class LocalStorageEngine(
             }
         }
         count
+    }
+
+    suspend fun createZipArchiveWithProgress(
+        sources: List<File>,
+        destZip: File,
+        onProgress: suspend (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result<Int> {
+        return try {
+            if (sources.isEmpty()) error("No files selected")
+            destZip.parentFile?.mkdirs()
+            val totalFiles = sources.sumOf { countRegularFiles(it) }.coerceAtLeast(1)
+            var count = 0
+            val usedEntries = hashSetOf<String>()
+            onProgress(0, totalFiles)
+
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(destZip))).use { zos ->
+                val buf = ByteArray(16 * 1024)
+                suspend fun addEntry(file: File, entryPath: String) {
+                    currentCoroutineContext().ensureActive()
+                    val safePath = entryPath.trim('/')
+                    if (file.isDirectory) {
+                        val dirEntry = if (safePath.endsWith("/")) safePath else "$safePath/"
+                        if (usedEntries.add(dirEntry)) {
+                            zos.putNextEntry(ZipEntry(dirEntry))
+                            zos.closeEntry()
+                        }
+                        file.listFiles()?.forEach { child ->
+                            addEntry(child, "$safePath/${child.name}")
+                        }
+                    } else if (file.isFile) {
+                        val uniquePath = uniqueZipEntryPath(safePath, usedEntries)
+                        zos.putNextEntry(ZipEntry(uniquePath))
+                        BufferedInputStream(FileInputStream(file)).use { input ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                zos.write(buf, 0, read)
+                            }
+                        }
+                        zos.closeEntry()
+                        count++
+                        onProgress(count, totalFiles)
+                    }
+                }
+
+                for (src in sources) {
+                    addEntry(src, src.name)
+                }
+            }
+            Result.success(count)
+        } catch (cancelled: CancellationException) {
+            destZip.delete()
+            throw cancelled
+        } catch (error: Throwable) {
+            destZip.delete()
+            Result.failure(error)
+        }
+    }
+
+    private fun countRegularFiles(file: File): Int {
+        if (file.isFile) return 1
+        if (!file.isDirectory) return 0
+        var total = 0
+        file.listFiles()?.forEach { child ->
+            total += countRegularFiles(child)
+        }
+        return total
     }
 
     fun extractZipArchive(zipFile: File, targetDir: File): Result<Int> = runCatching {

@@ -37,4 +37,10 @@
     <string name="share_activity_label">Save</string>
     <string name="share_nothing_to_save">No files found to open or save</string>
     <string name="share_save_here">Save here</string>
+
+    <!-- Active Operations -->
+    <string name="transfers_modal_title">Operations</string>
+    <string name="active_transfers_cd_one">1 operation in progress</string>
+    <string name="active_transfers_cd_many">%1$d operations in progress</string>
+    <string name="cancel_transfer_cd">Cancel operation</string>
 </resources>
