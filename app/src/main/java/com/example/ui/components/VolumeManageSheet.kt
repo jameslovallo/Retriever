@@ -3,12 +3,9 @@ package com.example.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,14 +17,11 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -121,7 +115,10 @@ fun VolumeManageSheet(
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = if (volume.isMounted) "Active" else "Paused",
+                                text = "Last synced ${
+                                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                        .format(Date(volume.lastSyncedAt))
+                                }",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -132,15 +129,6 @@ fun VolumeManageSheet(
                             modifier = Modifier.testTag("toggle_mount_switch")
                         )
                     }
-
-                    Text(
-                        text = "Synced ${
-                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                                .format(Date(volume.lastSyncedAt))
-                        }",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
@@ -193,62 +181,45 @@ fun VolumeManageSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilledTonalButton(
+                    ModalActionButton(
+                        icon = Icons.Rounded.FolderOpen,
+                        label = "Browse",
+                        testTag = "manage_browse",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             onDismiss()
                             onBrowseVolume(volume)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Browse")
-                    }
+                        }
+                    )
 
-                    FilledTonalButton(
-                        onClick = { onSyncNow(volume) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Sync")
-                    }
+                    ModalActionButton(
+                        icon = Icons.Rounded.Sync,
+                        label = "Sync",
+                        testTag = "manage_sync",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSyncNow(volume) }
+                    )
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    ModalActionButton(
+                        icon = Icons.Rounded.DriveFileRenameOutline,
+                        label = "Rename",
+                        testTag = "manage_rename",
+                        modifier = Modifier.weight(1f),
                         onClick = { editingName = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Rename")
-                    }
+                    )
 
-                    OutlinedButton(
-                        onClick = { onAddSecondAccount(volume) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("manage_add_second_account"),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Add 2nd Acct")
-                    }
+                    ModalActionButton(
+                        icon = Icons.Rounded.PersonAdd,
+                        label = "Add 2nd Acct",
+                        testTag = "manage_add_second_account",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAddSecondAccount(volume) }
+                    )
                 }
             }
 
@@ -257,35 +228,29 @@ fun VolumeManageSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { confirmDelete = false },
+                    ModalActionButton(
+                        icon = Icons.Rounded.Close,
+                        label = "Keep Volume",
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Keep Volume")
-                    }
-                    Button(
+                        onClick = { confirmDelete = false }
+                    )
+                    ModalActionButton(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = "Confirm Unmount",
+                        modifier = Modifier.weight(1f),
+                        destructive = true,
                         onClick = { onDelete(volume) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        ),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Confirm Unmount")
-                    }
+                    )
                 }
             } else {
-                TextButton(
-                    onClick = { confirmDelete = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("Remove Mounted Volume")
-                }
+                ModalActionButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = "Remove Mounted Volume",
+                    modifier = Modifier.fillMaxWidth(),
+                    destructive = true,
+                    testTag = "manage_remove_volume",
+                    onClick = { confirmDelete = true }
+                )
             }
         }
     }

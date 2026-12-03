@@ -790,11 +790,19 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("action_title_cancel").performClick()
                 composeRule.onNodeWithTag("action_copy").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_move").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_compress").assertIsDisplayed()
+                composeRule.onNodeWithText("Zip").assertIsDisplayed()
+                composeRule.onNodeWithText("Details").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_toggle_hidden").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_delete").performScrollTo().assertIsDisplayed()
                 assertEquals(
                     composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.top,
                     composeRule.onNodeWithTag("action_move").fetchSemanticsNode().boundsInRoot.top,
+                    1f
+                )
+                assertEquals(
+                    composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.top,
+                    composeRule.onNodeWithTag("action_compress").fetchSemanticsNode().boundsInRoot.top,
                     1f
                 )
                 assertEquals(
@@ -970,6 +978,9 @@ class ExampleRobolectricTest {
                     composeRule.onAllNodesWithTag("volume_manage_sheet").fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("volume_manage_sheet").assertIsDisplayed()
+                composeRule.onNodeWithText("Last synced", substring = true).assertIsDisplayed()
+                composeRule.onNodeWithText("Active").assertDoesNotExist()
+                composeRule.onNodeWithTag("manage_remove_volume").assertIsDisplayed()
             }
         } finally {
             repo.unmountAndDeleteRemote(remote.id)

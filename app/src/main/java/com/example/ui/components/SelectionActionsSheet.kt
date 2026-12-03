@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -58,7 +57,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.files.FileBrowserRepository
 import com.example.files.ThumbnailManager
 import com.example.model.BrowserEntry
 
@@ -84,7 +82,6 @@ fun SelectionActionsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by remember { mutableStateOf(false) }
-    var showInfo by remember { mutableStateOf(false) }
 
     val single = selectedEntries.singleOrNull()
     val hasShareableFiles = selectedEntries.any { !it.isDirectory }
@@ -229,26 +226,6 @@ fun SelectionActionsSheet(
                 }
             }
 
-            if (showInfo && single != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (!single.isDirectory) {
-                            Text("Size: ${FileBrowserRepository.formatCompactBytes(single.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Text("Created: ${formatShortDate(single.createdAtMs)}", style = MaterialTheme.typography.bodySmall)
-                        Text("Modified: ${formatShortDate(single.lastModifiedMs)}", style = MaterialTheme.typography.bodySmall)
-                        Text(single.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
             if (hasShareableFiles) {
                 ActionSheetRow(
                     icon = Icons.Rounded.Share,
@@ -297,21 +274,11 @@ fun SelectionActionsSheet(
                 )
             }
 
-            ActionSheetRow(
-                icon = Icons.Rounded.Archive,
-                label = "Archive (ZIP)",
-                testTag = "action_compress",
-                onClick = {
-                    onDismiss()
-                    onCompress()
-                }
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ActionSheetButton(
+                ModalActionButton(
                     icon = Icons.Rounded.ContentCopy,
                     label = "Copy",
                     testTag = "action_copy",
@@ -321,7 +288,7 @@ fun SelectionActionsSheet(
                         onCopyTo()
                     }
                 )
-                ActionSheetButton(
+                ModalActionButton(
                     icon = Icons.AutoMirrored.Rounded.DriveFileMove,
                     label = "Move",
                     testTag = "action_move",
@@ -331,6 +298,16 @@ fun SelectionActionsSheet(
                         onMoveTo()
                     }
                 )
+                ModalActionButton(
+                    icon = Icons.Rounded.Archive,
+                    label = "Zip",
+                    testTag = "action_compress",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onCompress()
+                    }
+                )
             }
 
             Row(
@@ -338,17 +315,17 @@ fun SelectionActionsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (confirmDelete) {
-                    ActionSheetButton(
+                    ModalActionButton(
                         icon = Icons.Rounded.Close,
                         label = "Cancel",
                         testTag = "action_delete_cancel",
                         modifier = Modifier.weight(1f),
                         onClick = { confirmDelete = false }
                     )
-                    ActionSheetButton(
+                    ModalActionButton(
                         icon = Icons.Rounded.DeleteOutline,
                         label = "Delete",
-                        tint = MaterialTheme.colorScheme.error,
+                        destructive = true,
                         testTag = "action_delete_confirm",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -357,7 +334,7 @@ fun SelectionActionsSheet(
                         }
                     )
                 } else {
-                    ActionSheetButton(
+                    ModalActionButton(
                         icon = if (areSelectedHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                         label = if (areSelectedHidden) "Show" else "Hide",
                         testTag = "action_toggle_hidden",
@@ -367,56 +344,16 @@ fun SelectionActionsSheet(
                             onToggleHidden()
                         }
                     )
-                    ActionSheetButton(
+                    ModalActionButton(
                         icon = Icons.Rounded.DeleteOutline,
                         label = "Delete",
-                        tint = MaterialTheme.colorScheme.error,
+                        destructive = true,
                         testTag = "action_delete",
                         modifier = Modifier.weight(1f),
                         onClick = { confirmDelete = true }
                     )
                 }
             }
-
-            if (single != null) {
-                ActionSheetRow(
-                    icon = Icons.Rounded.Info,
-                    label = "Details",
-                    onClick = { showInfo = !showInfo }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActionSheetButton(
-    icon: ImageVector,
-    label: String,
-    modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = shape,
-        modifier = modifier
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = tint)
-            Spacer(Modifier.size(8.dp))
-            Text(text = label, style = MaterialTheme.typography.titleSmall, color = tint)
         }
     }
 }
