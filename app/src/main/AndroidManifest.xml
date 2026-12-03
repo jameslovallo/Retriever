@@ -91,6 +91,15 @@
         </provider>
 
         <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                tools:node="remove" />
+        </provider>
+
+        <provider
             android:name=".saf.RoverDocumentsProvider"
             android:authorities="${applicationId}.documents"
             android:exported="true"
