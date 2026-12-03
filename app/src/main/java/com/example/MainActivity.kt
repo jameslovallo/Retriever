@@ -172,7 +172,6 @@ class MainActivity : ComponentActivity() {
                             onToggleShowHidden = viewModel::setShowHidden,
                             onUpdateShortcuts = viewModel::updateShortcuts,
                             onRemovePinnedFavorite = viewModel::removePinnedFavorite,
-                            onToggleLocationFavorite = viewModel::toggleFavoriteForCurrentLocation,
                             onToggleEntryFavorite = viewModel::toggleFavoriteForEntry,
                             onToggleEntryHidden = viewModel::toggleHiddenForEntry,
                             onToggleSelection = viewModel::toggleSelection,

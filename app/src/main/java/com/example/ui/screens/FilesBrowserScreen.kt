@@ -70,8 +70,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -226,7 +226,6 @@ fun FilesBrowserScreen(
     onToggleShowHidden: (Boolean) -> Unit,
     onUpdateShortcuts: (List<ShortcutType>) -> Unit,
     onRemovePinnedFavorite: (String) -> Unit,
-    onToggleLocationFavorite: () -> Unit,
     onToggleEntryFavorite: (BrowserEntry) -> Unit,
     onToggleEntryHidden: (BrowserEntry) -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -267,7 +266,6 @@ fun FilesBrowserScreen(
     var showActionsSheet by remember { mutableStateOf(false) }
     var breadcrumbActionTarget by remember { mutableStateOf<BrowserEntry?>(null) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<BrowserEntry?>(null) }
     var showBatchRenameSheet by remember { mutableStateOf(false) }
     var compressTargets by remember { mutableStateOf<List<BrowserEntry>?>(null) }
     var transferTargets by remember { mutableStateOf<Pair<List<BrowserEntry>, Boolean>?>(null) }
@@ -593,6 +591,15 @@ fun FilesBrowserScreen(
                                 // Cancel drop zone overlay occupies the top bar during file drag
                             } else if (state.selectedIds.isNotEmpty()) {
                                 IconButton(
+                                    onClick = onSelectAll,
+                                    modifier = Modifier.testTag("select_all_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SelectAll,
+                                        contentDescription = "Select all"
+                                    )
+                                }
+                                IconButton(
                                     onClick = onClearSelection,
                                     modifier = Modifier.testTag("clear_selection_button")
                                 ) {
@@ -628,21 +635,6 @@ fun FilesBrowserScreen(
                                     )
                                 }
                             } else if (!isHome) {
-                                val favActive = state.isCurrentLocationFavorited
-                                IconButton(
-                                    onClick = onToggleLocationFavorite,
-                                    modifier = Modifier.testTag("toggle_favorite_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (favActive) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                        contentDescription = if (favActive) "Remove from Favorites" else "Add to Favorites",
-                                        tint = if (favActive) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
                                 IconButton(
                                     onClick = { showSortSheet = true },
                                     modifier = Modifier.testTag("view_sort_button")
@@ -1065,19 +1057,24 @@ fun FilesBrowserScreen(
         val single = activeActionEntries.singleOrNull()
         SelectionActionsSheet(
             selectedEntries = activeActionEntries,
+            thumbnailManager = thumbnailManager,
             isSingleFavorited = single?.let { state.isEntryFavorited(it) } == true,
-            isSingleHidden = single?.let { state.isEntryHidden(it) } == true,
+            areSelectedHidden = activeActionEntries.all { state.isEntryHidden(it) },
             onToggleFavorite = { single?.let(onToggleEntryFavorite) },
-            onToggleHidden = { single?.let(onToggleEntryHidden) },
+            onToggleHidden = {
+                val shouldHide = activeActionEntries.any { !state.isEntryHidden(it) }
+                activeActionEntries
+                    .filter { state.isEntryHidden(it) != shouldHide }
+                    .forEach(onToggleEntryHidden)
+            },
             onShare = { onShareEntries(activeActionEntries) },
             onOpenWith = { single?.let(onOpenSingleFile) },
-            onRenameSingle = { renameTarget = single },
+            onRenameSingle = { newName -> single?.let { onRenameEntry(it, newName) } },
             onBatchRename = { showBatchRenameSheet = true },
             onCompress = { compressTargets = activeActionEntries },
             onExtract = { single?.let(onExtractArchive) },
             onCopyTo = { transferTargets = activeActionEntries to false },
             onMoveTo = { transferTargets = activeActionEntries to true },
-            onSelectAll = onSelectAll,
             onDeleteConfirm = { onDeleteEntries(activeActionEntries) },
             onDismiss = {
                 showActionsSheet = false
@@ -1096,19 +1093,6 @@ fun FilesBrowserScreen(
                 onCreateFolder(name)
             },
             onDismiss = { showNewFolderDialog = false }
-        )
-    }
-
-    renameTarget?.let { entry ->
-        SingleInputDialog(
-            title = "Rename",
-            initialValue = entry.name,
-            confirmLabel = "Save",
-            onConfirm = { newName ->
-                renameTarget = null
-                onRenameEntry(entry, newName)
-            },
-            onDismiss = { renameTarget = null }
         )
     }
 

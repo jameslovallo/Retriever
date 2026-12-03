@@ -40,6 +40,7 @@ import com.example.files.LocalStorageEngine
 import com.example.model.BrowserEntry
 import com.example.model.FileSortField
 import com.example.model.HiddenItem
+import com.example.model.PinnedFavorite
 import com.example.model.RcloneProviderCatalog
 import com.example.model.RenameToken
 import com.example.model.ShortcutType
@@ -739,7 +740,9 @@ class ExampleRobolectricTest {
             Manifest.permission.WRITE_EXTERNAL_STORAGE
         )
         val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
-        val testFolder = File(internalRoot, "RoverTreeFolder_${System.currentTimeMillis()}").apply { mkdirs() }
+        val testFolder = File(internalRoot, "RoverTreeFolder_${System.currentTimeMillis()}.pdf").apply { mkdirs() }
+        val testDocument = File(File(internalRoot, "Documents").apply { mkdirs() }, testFolder.name)
+            .apply { writeText("test document") }
 
         org.robolectric.shadows.ShadowStatFs.registerStats(internalRoot, 33_554_432, 8_388_608, 8_388_608)
 
@@ -776,21 +779,40 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("drawer_breadcrumb_tree").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("drawer_tree_node_0").performTouchInput { longClick() }
                 composeRule.waitUntil(timeoutMillis = 2_000) {
-                    composeRule.onAllNodesWithTag("action_rename").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("action_header_title").fetchSemanticsNodes().isNotEmpty()
                 }
-                composeRule.onNodeWithTag("action_rename").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("action_header_thumbnail").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_header_title").performClick()
+                composeRule.onNodeWithTag("action_title_input").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_title_cancel").performClick()
+                composeRule.onNodeWithTag("action_header_modified_date").performClick()
+                composeRule.onNodeWithTag("action_title_input").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_title_cancel").performClick()
+                composeRule.onNodeWithTag("action_copy").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_move").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_toggle_hidden").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_delete").performScrollTo().assertIsDisplayed()
+                assertEquals(
+                    composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.top,
+                    composeRule.onNodeWithTag("action_move").fetchSemanticsNode().boundsInRoot.top,
+                    1f
+                )
+                assertEquals(
+                    composeRule.onNodeWithTag("action_toggle_hidden").fetchSemanticsNode().boundsInRoot.top,
+                    composeRule.onNodeWithTag("action_delete").fetchSemanticsNode().boundsInRoot.top,
+                    1f
+                )
+                composeRule.onNodeWithTag("action_toggle_favorite").assertIsDisplayed()
 
-                // Toggle favorite to close the sheet naturally; tapping Files header returns to internal storage root (not Home grid)
-                composeRule.onNodeWithTag("action_favorite").performScrollTo().performClick()
-                composeRule.waitForIdle()
-                composeRule.onNodeWithTag("drawer_files_header_title").performClick()
+                composeRule.onNodeWithTag("action_toggle_favorite").performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithTag("drawer_breadcrumb_tree").fetchSemanticsNodes().isEmpty() &&
-                        composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().size >= 2
+                    composeRule.onAllNodesWithTag("action_header_title").fetchSemanticsNodes().isEmpty()
                 }
-                composeRule.onNodeWithTag("files_home_view").assertDoesNotExist()
-                assertTrue(composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().size >= 2)
+                runBlocking { RoverPreferences(app).setPinnedFavorites(emptyList()) }
+                composeRule.onNodeWithTag("drawer_storage_card_internal")
+                    .performScrollTo()
+                    .performClick()
+                composeRule.waitForIdle()
 
                 // Opening a category then tapping Files header also replaces Home with internal storage root
                 composeRule.onNodeWithTag("drawer_shortcut_card_documents").performClick()
@@ -799,7 +821,7 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithTag("drawer_files_header_title").performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().size >= 2
+                    composeRule.onAllNodesWithText(testFolder.name).fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("files_home_view").assertDoesNotExist()
 
@@ -823,6 +845,7 @@ class ExampleRobolectricTest {
             }
         } finally {
             org.robolectric.shadows.ShadowStatFs.reset()
+            testDocument.delete()
             testFolder.deleteRecursively()
         }
     }
@@ -1906,6 +1929,8 @@ class ExampleRobolectricTest {
                 composeRule.waitUntil(timeoutMillis = 3_000) {
                     composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
                 }
+                composeRule.onNodeWithTag("toggle_favorite_button").assertDoesNotExist()
+                composeRule.onNodeWithTag("select_all_button").assertDoesNotExist()
                 composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
                 composeRule.onNodeWithText(workspace.name).performClick()
 
@@ -1984,10 +2009,23 @@ class ExampleRobolectricTest {
         val sourceDir = File(workspace, "SourceFolder").apply { mkdirs() }
         val favDir = File(workspace, "FavDestFolder").apply { mkdirs() }
         val docFile = File(sourceDir, "doc.txt").apply { writeText("keep-me-at-source") }
+        runBlocking {
+            RoverPreferences(app).setPinnedFavorites(
+                listOf(
+                    PinnedFavorite(
+                        id = "fav:internal:${favDir.absolutePath.trimEnd('/')}",
+                        label = favDir.name,
+                        storageId = "internal",
+                        storageKind = StorageKind.INTERNAL,
+                        relativePath = favDir.absolutePath.trimEnd('/'),
+                        isDirectory = true
+                    )
+                )
+            )
+        }
 
         try {
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                // First pin FavDestFolder to favorites using the top-bar star button
+            ActivityScenario.launch(MainActivity::class.java).use {
                 composeRule.waitUntil(timeoutMillis = 3_000) {
                     composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
                 }
@@ -1999,19 +2037,6 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
                 composeRule.onNodeWithText(workspace.name).performClick()
 
-                composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithText("FavDestFolder").fetchSemanticsNodes().isNotEmpty()
-                }
-                composeRule.onNodeWithText("FavDestFolder").performClick()
-                composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty()
-                }
-                composeRule.onNodeWithTag("toggle_favorite_button").performClick()
-
-                // Navigate back up and open SourceFolder
-                scenario.onActivity { activity ->
-                    EspressoCompat.pressBack(activity)
-                }
                 composeRule.waitUntil(timeoutMillis = 3_000) {
                     composeRule.onAllNodesWithText("SourceFolder").fetchSemanticsNodes().isNotEmpty()
                 }
@@ -2025,6 +2050,7 @@ class ExampleRobolectricTest {
                 composeRule.waitUntil(timeoutMillis = 2_000) {
                     composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
                 }
+                composeRule.onNodeWithTag("select_all_button").assertIsDisplayed()
 
                 val docBounds = composeRule.onNodeWithText("doc.txt").fetchSemanticsNode().boundsInRoot
                 composeRule.onRoot().performTouchInput {
