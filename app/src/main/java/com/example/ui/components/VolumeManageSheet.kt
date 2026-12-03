@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,11 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DriveFileRenameOutline
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -46,17 +48,12 @@ fun VolumeManageSheet(
     volume: MountedRemote,
     onDismiss: () -> Unit,
     onToggleMount: (MountedRemote) -> Unit,
-    onRename: (String, String, (String?) -> Unit) -> Unit,
     onSyncNow: (MountedRemote) -> Unit,
     onAddSecondAccount: (MountedRemote) -> Unit,
-    onBrowseVolume: (MountedRemote) -> Unit,
     onDelete: (MountedRemote) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var editingName by remember(volume.id) { mutableStateOf(false) }
-    var draftName by remember(volume.id, volume.volumeName) { mutableStateOf(volume.volumeName) }
-    var renameError by remember { mutableStateOf<String?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmDelete by remember(volume.id) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -131,126 +128,54 @@ fun VolumeManageSheet(
                 }
             }
 
-            if (editingName) {
-                OutlinedTextField(
-                    value = draftName,
-                    onValueChange = {
-                        draftName = it
-                        renameError = null
-                    },
-                    label = { Text("Unique Volume Name") },
-                    isError = renameError != null,
-                    supportingText = renameError?.let { { Text(it) } },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModalActionButton(
-                        icon = Icons.Rounded.Close,
-                        label = "Cancel",
-                        testTag = "manage_rename_cancel",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            editingName = false
-                            draftName = volume.volumeName
-                            renameError = null
-                        }
-                    )
-                    ModalActionButton(
-                        icon = Icons.Rounded.Check,
-                        label = "Save",
-                        testTag = "manage_rename_save",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onRename(volume.id, draftName) { err ->
-                                if (err == null) {
-                                    editingName = false
-                                } else {
-                                    renameError = err
-                                }
-                            }
-                        }
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModalActionButton(
-                        icon = Icons.Rounded.FolderOpen,
-                        label = "Browse",
-                        testTag = "manage_browse",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onBrowseVolume(volume)
-                        }
-                    )
-
-                    ModalActionButton(
-                        icon = Icons.Rounded.Sync,
-                        label = "Sync",
-                        testTag = "manage_sync",
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSyncNow(volume) }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModalActionButton(
-                        icon = Icons.Rounded.DriveFileRenameOutline,
-                        label = "Rename",
-                        testTag = "manage_rename",
-                        modifier = Modifier.weight(1f),
-                        onClick = { editingName = true },
-                    )
-
-                    ModalActionButton(
-                        icon = Icons.Rounded.PersonAdd,
-                        label = "Add 2nd Acct",
-                        testTag = "manage_add_second_account",
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAddSecondAccount(volume) }
-                    )
-                }
-            }
-
-            if (confirmDelete) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModalActionButton(
-                        icon = Icons.Rounded.Close,
-                        label = "Keep Volume",
-                        modifier = Modifier.weight(1f),
-                        onClick = { confirmDelete = false }
-                    )
+            AnimatedContent(
+                targetState = confirmDelete,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120)))
+                        .using(SizeTransform(clip = false))
+                },
+                label = "volume_action_row_confirmation"
+            ) { isConfirmingDelete ->
+                if (isConfirmingDelete) {
                     ModalActionButton(
                         icon = Icons.Rounded.DeleteOutline,
                         label = "Confirm Unmount",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         destructive = true,
-                        onClick = { onDelete(volume) },
+                        testTag = "manage_remove_confirm",
+                        onClick = { onDelete(volume) }
                     )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ModalActionButton(
+                            icon = Icons.Rounded.Sync,
+                            label = null,
+                            contentDescription = "Sync",
+                            testTag = "manage_sync",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSyncNow(volume) }
+                        )
+                        ModalActionButton(
+                            icon = Icons.Rounded.PersonAdd,
+                            label = null,
+                            contentDescription = "Add second account",
+                            testTag = "manage_add_second_account",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onAddSecondAccount(volume) }
+                        )
+                        ModalActionButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = "Remove Mounted Volume",
+                            destructive = true,
+                            testTag = "manage_remove_volume",
+                            modifier = Modifier.weight(2f),
+                            onClick = { confirmDelete = true }
+                        )
+                    }
                 }
-            } else {
-                ModalActionButton(
-                    icon = Icons.Rounded.DeleteOutline,
-                    label = "Remove Mounted Volume",
-                    modifier = Modifier.fillMaxWidth(),
-                    destructive = true,
-                    testTag = "manage_remove_volume",
-                    onClick = { confirmDelete = true }
-                )
             }
         }
     }

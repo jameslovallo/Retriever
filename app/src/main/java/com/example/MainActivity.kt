@@ -252,7 +252,6 @@ class MainActivity : ComponentActivity() {
                             onAddAnotherAccount = viewModel::openProviderAuth,
                             onDismissManageSheet = viewModel::closeVolumeManage,
                             onToggleMount = viewModel::toggleMount,
-                            onRenameVolume = viewModel::renameVolume,
                             onSyncVolume = viewModel::syncVolumeNow,
                             onAddSecondAccountFromVolume = viewModel::addSecondAccountForVolume,
                             onDeleteVolume = viewModel::unmountAndDelete,

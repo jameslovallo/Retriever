@@ -156,7 +156,6 @@ fun RoverHomeScreen(
     onAddAnotherAccount: (RcloneProvider) -> Unit,
     onDismissManageSheet: () -> Unit,
     onToggleMount: (MountedRemote) -> Unit,
-    onRenameVolume: (String, String, (String?) -> Unit) -> Unit,
     onSyncVolume: (MountedRemote) -> Unit,
     onAddSecondAccountFromVolume: (MountedRemote) -> Unit,
     onDeleteVolume: (MountedRemote) -> Unit,
@@ -512,13 +511,8 @@ fun RoverHomeScreen(
             volume = volume,
             onDismiss = onDismissManageSheet,
             onToggleMount = onToggleMount,
-            onRename = onRenameVolume,
             onSyncNow = onSyncVolume,
             onAddSecondAccount = onAddSecondAccountFromVolume,
-            onBrowseVolume = { vol ->
-                showRemotesSheet = false
-                onBrowseRemoteVolume(vol)
-            },
             onDelete = onDeleteVolume
         )
     }
