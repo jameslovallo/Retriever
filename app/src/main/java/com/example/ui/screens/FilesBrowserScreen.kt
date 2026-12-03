@@ -206,6 +206,27 @@ private sealed interface SearchDisplayItem {
 internal fun shouldUsePersistentSidebar(maxWidth: Dp, maxHeight: Dp): Boolean =
     computeNavigationDrawerState(maxWidth, maxHeight).isDrawerPinnedNextToFiles
 
+private fun selectionParentDirectoryName(
+    location: BrowserLocation,
+    entries: List<BrowserEntry>
+): String {
+    val entryParent = entries.firstOrNull()?.path
+        ?.replace('\\', '/')
+        ?.trimEnd('/')
+        ?.substringBeforeLast('/', "")
+        ?.substringAfterLast('/')
+        .orEmpty()
+    return when (location) {
+        is BrowserLocation.Directory -> location.relativePath
+            .replace('\\', '/')
+            .trim('/')
+            .substringAfterLast('/')
+            .ifEmpty { location.storage.name }
+        is BrowserLocation.Category -> location.shortcut.label
+        BrowserLocation.Home -> entryParent.ifEmpty { entries.firstOrNull()?.storageId ?: "Storage" }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilesBrowserScreen(
@@ -240,7 +261,6 @@ fun FilesBrowserScreen(
     onExtractArchive: (BrowserEntry) -> Unit,
     onTransferEntries: (List<BrowserEntry>, BrowserLocation.Directory, Boolean) -> Unit,
     onShareEntries: (List<BrowserEntry>) -> Unit,
-    onOpenSingleFile: (BrowserEntry) -> Unit,
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onOpenRemotesClick: () -> Unit,
     onToggleSearchActive: (Boolean) -> Unit,
@@ -1058,6 +1078,7 @@ fun FilesBrowserScreen(
         SelectionActionsSheet(
             selectedEntries = activeActionEntries,
             thumbnailManager = thumbnailManager,
+            parentDirectoryName = selectionParentDirectoryName(state.location, activeActionEntries),
             isSingleFavorited = single?.let { state.isEntryFavorited(it) } == true,
             areSelectedHidden = activeActionEntries.all { state.isEntryHidden(it) },
             onToggleFavorite = { single?.let(onToggleEntryFavorite) },
@@ -1068,7 +1089,6 @@ fun FilesBrowserScreen(
                     .forEach(onToggleEntryHidden)
             },
             onShare = { onShareEntries(activeActionEntries) },
-            onOpenWith = { single?.let(onOpenSingleFile) },
             onRenameSingle = { newName -> single?.let { onRenameEntry(it, newName) } },
             onBatchRename = { showBatchRenameSheet = true },
             onCompress = { compressTargets = activeActionEntries },

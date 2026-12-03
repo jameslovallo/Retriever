@@ -786,6 +786,8 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("action_title_input").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_title_cancel").performClick()
                 composeRule.onNodeWithTag("action_header_modified_date").performClick()
+                composeRule.onNodeWithTag("action_title_input").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_header_title").performClick()
                 composeRule.onNodeWithTag("action_title_input").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_title_cancel").performClick()
                 composeRule.onNodeWithTag("action_copy").assertIsDisplayed()
@@ -811,6 +813,13 @@ class ExampleRobolectricTest {
                     1f
                 )
                 composeRule.onNodeWithTag("action_toggle_favorite").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_open_with").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_share_button").assertDoesNotExist()
+                assertEquals(
+                    composeRule.onNodeWithTag("action_toggle_hidden").fetchSemanticsNode().boundsInRoot.top,
+                    composeRule.onNodeWithTag("action_toggle_favorite").fetchSemanticsNode().boundsInRoot.top,
+                    1f
+                )
 
                 composeRule.onNodeWithTag("action_toggle_favorite").performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
@@ -1960,6 +1969,32 @@ class ExampleRobolectricTest {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithText("2 selected", useUnmergedTree = true).assertIsDisplayed()
+
+                composeRule.onNodeWithTag("selection_fab").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_header_title_multi")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("action_header_thumbnail").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_header_selection_count")
+                    .assertIsDisplayed()
+                    .assertTextEquals("2")
+                composeRule.onNodeWithTag("action_header_title_multi")
+                    .assertTextEquals("2 items in ${workspace.name}")
+                composeRule.onNodeWithTag("action_share_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_open_with").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_toggle_favorite").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_header_title_multi").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("batch_rename_drop_zone")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("batch_rename_drop_zone").assertIsDisplayed()
+                composeRule.onNodeWithTag("batch_rename_drop_zone")
+                    .performTouchInput { swipeDown() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
 
                 val alphaCenter = composeRule.onNodeWithText("alpha.txt").fetchSemanticsNode().boundsInRoot.center
                 val targetCenter = composeRule.onNodeWithText("TargetDir").fetchSemanticsNode().boundsInRoot.center

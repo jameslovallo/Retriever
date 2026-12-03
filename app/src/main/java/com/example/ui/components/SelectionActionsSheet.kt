@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +10,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -19,13 +22,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -65,12 +69,12 @@ import com.example.model.BrowserEntry
 fun SelectionActionsSheet(
     selectedEntries: List<BrowserEntry>,
     thumbnailManager: ThumbnailManager,
+    parentDirectoryName: String,
     isSingleFavorited: Boolean,
     areSelectedHidden: Boolean,
     onToggleFavorite: () -> Unit,
     onToggleHidden: () -> Unit,
     onShare: () -> Unit,
-    onOpenWith: () -> Unit,
     onRenameSingle: (String) -> Unit,
     onBatchRename: () -> Unit,
     onCompress: () -> Unit,
@@ -86,7 +90,7 @@ fun SelectionActionsSheet(
     val single = selectedEntries.singleOrNull()
     val hasShareableFiles = selectedEntries.any { !it.isDirectory }
     val isSingleZip = single?.isZipArchive == true
-    var isEditingTitle by remember(single?.id) { mutableStateOf(false) }
+    var isEditingTitle by remember(selectedEntries.map { it.id }) { mutableStateOf(false) }
     var editedTitle by remember(single?.id) { mutableStateOf(single?.name.orEmpty()) }
     val titleFocusRequester = remember { FocusRequester() }
 
@@ -132,6 +136,14 @@ fun SelectionActionsSheet(
                         size = 56.dp,
                         modifier = Modifier.testTag("action_header_thumbnail")
                     )
+                } else {
+                    MultiSelectionIconBox(
+                        entries = selectedEntries,
+                        modifier = Modifier.testTag("action_header_thumbnail")
+                    )
+                }
+
+                if (single != null) {
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -174,10 +186,6 @@ fun SelectionActionsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 20.dp)
-                                .clickable {
-                                    editedTitle = single.name
-                                    isEditingTitle = true
-                                }
                                 .testTag("action_header_modified_date")
                         )
                     }
@@ -198,56 +206,37 @@ fun SelectionActionsSheet(
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = "Save name")
                         }
-                    } else {
-                        IconButton(
-                            onClick = {
-                                onDismiss()
-                                onToggleFavorite()
-                            },
-                            modifier = Modifier.testTag("action_toggle_favorite")
-                        ) {
-                            Icon(
-                                imageVector = if (isSingleFavorited) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                contentDescription = if (isSingleFavorited) "Remove from Favorites" else "Add to Favorites",
-                                tint = if (isSingleFavorited) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
                     }
                 } else {
                     Text(
-                        text = "${selectedEntries.size} selected",
+                        text = "${selectedEntries.size} items in $parentDirectoryName",
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                onDismiss()
+                                onBatchRename()
+                            }
+                            .testTag("action_header_title_multi")
                     )
                 }
-            }
 
-            if (hasShareableFiles) {
-                ActionSheetRow(
-                    icon = Icons.Rounded.Share,
-                    label = "Share",
-                    testTag = "action_share",
-                    onClick = {
-                        onDismiss()
-                        onShare()
+                if (!isEditingTitle && hasShareableFiles) {
+                    IconButton(
+                        onClick = {
+                            onDismiss()
+                            onShare()
+                        },
+                        modifier = Modifier.testTag("action_share_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share"
+                        )
                     }
-                )
-            }
-
-            if (single != null && !single.isDirectory) {
-                ActionSheetRow(
-                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                    label = "Open with",
-                    testTag = "action_open_with",
-                    onClick = {
-                        onDismiss()
-                        onOpenWith()
-                    }
-                )
+                }
             }
 
             if (selectedEntries.size > 1) {
@@ -344,6 +333,18 @@ fun SelectionActionsSheet(
                             onToggleHidden()
                         }
                     )
+                    if (single != null) {
+                        ModalActionButton(
+                            icon = if (isSingleFavorited) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            label = if (isSingleFavorited) "Unfavorite" else "Favorite",
+                            testTag = "action_toggle_favorite",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onDismiss()
+                                onToggleFavorite()
+                            }
+                        )
+                    }
                     ModalActionButton(
                         icon = Icons.Rounded.DeleteOutline,
                         label = "Delete",
@@ -353,6 +354,60 @@ fun SelectionActionsSheet(
                         onClick = { confirmDelete = true }
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiSelectionIconBox(
+    entries: List<BrowserEntry>,
+    modifier: Modifier = Modifier
+) {
+    val size = 56.dp
+    val areAllFolders = entries.all { it.isDirectory }
+    val icon = if (areAllFolders) {
+        Icons.Rounded.Folder
+    } else {
+        Icons.AutoMirrored.Rounded.InsertDriveFile
+    }
+    val iconTint = if (areAllFolders) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val shape = RoundedCornerShape(size * (1f / 3f))
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(size * 0.56f)
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = CircleShape,
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 3.dp, y = (-3).dp)
+                .size((size * 0.30f).coerceIn(18.dp, 24.dp))
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = entries.size.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    modifier = Modifier.testTag("action_header_selection_count")
+                )
             }
         }
     }

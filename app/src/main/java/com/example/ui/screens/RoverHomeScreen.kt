@@ -350,11 +350,6 @@ fun RoverHomeScreen(
                         runCatching { context.startActivity(intent) }
                     }
                 },
-                onOpenSingleFile = { entry ->
-                    onOpenSingleFile(entry) { intent ->
-                        runCatching { context.startActivity(intent) }
-                    }
-                },
                 loadFolderChildren = loadFolderChildren,
                 onOpenRemotesClick = {
                     onCloseModalDrawer()
