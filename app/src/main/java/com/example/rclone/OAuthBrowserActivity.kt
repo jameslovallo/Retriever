@@ -10,7 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
@@ -32,15 +32,18 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.RoverApplication
 import com.example.ui.theme.RoverTheme
+import kotlinx.coroutines.CancellationException
 import org.json.JSONTokener
 import java.util.Locale
 
@@ -67,6 +70,7 @@ class OAuthBrowserActivity : ComponentActivity() {
             RoverTheme {
                 var pageTitle by remember { mutableStateOf(titleHint) }
                 var isLoading by remember { mutableStateOf(true) }
+                val backProgress = remember { mutableFloatStateOf(0f) }
 
                 LaunchedEffect(Unit) {
                     app.oauthCompletedEvents.collect {
@@ -74,16 +78,28 @@ class OAuthBrowserActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler {
-                    val web = webViewRef
-                    if (web != null && web.canGoBack()) {
-                        web.goBack()
-                    } else {
-                        finish()
+                PredictiveBackHandler {
+                    try {
+                        it.collect { backProgress.floatValue = it.progress }
+                        backProgress.floatValue = 0f
+                        val web = webViewRef
+                        if (web != null && web.canGoBack()) {
+                            web.goBack()
+                        } else {
+                            finish()
+                        }
+                    } catch (_: CancellationException) {
+                        backProgress.floatValue = 0f
                     }
                 }
 
                 Scaffold(
+                    modifier = Modifier.graphicsLayer {
+                        val progress = backProgress.floatValue
+                        scaleX = 1f - 0.035f * progress
+                        scaleY = 1f - 0.035f * progress
+                        translationX = size.width * 0.06f * progress
+                    },
                     topBar = {
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(

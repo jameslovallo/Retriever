@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -55,8 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -239,23 +236,12 @@ fun SelectionActionsSheet(
                 }
             }
 
-            if (selectedEntries.size > 1) {
-                ActionSheetRow(
-                    icon = Icons.Rounded.AutoFixHigh,
-                    label = "Batch rename",
-                    testTag = "action_batch_rename",
-                    onClick = {
-                        onDismiss()
-                        onBatchRename()
-                    }
-                )
-            }
-
             if (isSingleZip) {
-                ActionSheetRow(
+                ModalActionButton(
                     icon = Icons.Rounded.Unarchive,
                     label = "Extract",
                     testTag = "action_extract",
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         onDismiss()
                         onExtract()
@@ -378,19 +364,21 @@ private fun MultiSelectionIconBox(
     }
     val shape = RoundedCornerShape(size * (1f / 3f))
 
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(size * 0.56f)
-        )
+    Box(modifier = modifier.size(size)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(size * 0.56f)
+            )
+        }
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = CircleShape,
@@ -399,52 +387,17 @@ private fun MultiSelectionIconBox(
                 .align(Alignment.TopEnd)
                 .offset(x = 3.dp, y = (-3).dp)
                 .size((size * 0.30f).coerceIn(18.dp, 24.dp))
+                .testTag("action_header_selection_badge")
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
                     text = entries.size.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     modifier = Modifier.testTag("action_header_selection_count")
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ActionSheetRow(
-    icon: ImageVector,
-    label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    testTag: String = "",
-    onClick: () -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .let { if (testTag.isNotEmpty()) it.testTag(testTag) else it }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                Icon(imageVector = icon, contentDescription = null, tint = tint)
-            }
-            Spacer(Modifier.size(14.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                color = tint
-            )
         }
     }
 }

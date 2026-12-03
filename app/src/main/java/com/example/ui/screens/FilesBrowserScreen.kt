@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -114,6 +114,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -176,6 +177,7 @@ import com.example.ui.components.resolveDirectoryForPinnedFavorite
 import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 
 private data class BreadcrumbTreeNode(
     val name: String,
@@ -537,20 +539,38 @@ fun FilesBrowserScreen(
             }
         }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize().then(rootDragGestureModifier)) {
-        BackHandler(
-            enabled = (!drawerState.isDrawerPinnedNextToFiles && drawerState.isModalDrawerOpen) ||
-                state.selectedIds.isNotEmpty() ||
-                state.isSearchActive ||
-                (!isHome && !isAtPinnedInternalRoot)
-        ) {
+    val backProgress = remember { mutableFloatStateOf(0f) }
+    val canHandleBack = (!drawerState.isDrawerPinnedNextToFiles && drawerState.isModalDrawerOpen) ||
+        state.selectedIds.isNotEmpty() ||
+        state.isSearchActive ||
+        (!isHome && !isAtPinnedInternalRoot)
+
+    PredictiveBackHandler(enabled = canHandleBack) { progress ->
+        try {
+            progress.collect { backProgress.floatValue = it.progress }
+            backProgress.floatValue = 0f
             when {
                 !drawerState.isDrawerPinnedNextToFiles && drawerState.isModalDrawerOpen -> onCloseModalDrawer()
                 state.selectedIds.isNotEmpty() -> onClearSelection()
                 state.isSearchActive -> onToggleSearchActive(false)
                 else -> onNavigateUp()
             }
+        } catch (_: CancellationException) {
+            backProgress.floatValue = 0f
         }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val progress = backProgress.floatValue
+                scaleX = 1f - 0.035f * progress
+                scaleY = 1f - 0.035f * progress
+                translationX = size.width * 0.06f * progress
+            }
+            .then(rootDragGestureModifier)
+    ) {
 
         val browserScaffold: @Composable (Modifier) -> Unit = { contentModifier ->
             Scaffold(

@@ -4,12 +4,9 @@
 
     <!-- Permissions Gate -->
     <string name="permissions_title">Allow storage &amp; sync</string>
-    <string name="permissions_subtitle">Rover needs storage access to browse and organize your files, plus notifications for remote transfers.</string>
+    <string name="permissions_subtitle">Storage access is required to browse and organize files. Notifications are optional and show transfer progress.</string>
     <string name="permissions_grant_cta">Continue</string>
-    <string name="permissions_grant_files_cta">Allow All Files Access</string>
     <string name="permissions_settings_cta">Open Settings</string>
-    <string name="permissions_status_granted">Ready</string>
-    <string name="permissions_status_required">Required</string>
 
     <!-- Navigation & Browser -->
     <string name="tab_files_label">Files</string>

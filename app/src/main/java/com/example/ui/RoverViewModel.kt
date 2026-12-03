@@ -11,6 +11,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.example.RoverApplication
 import com.example.share.ShareToPickerActivity
 import com.example.data.RcloneConfigImportResult
@@ -43,11 +46,14 @@ import com.example.model.StorageVolumeInfo
 import com.example.model.isSystemUtilityFileName
 import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
+import com.example.transfer.TransferRequestStore
+import com.example.transfer.TransferWorker
 import com.example.ui.components.filterDroppableEntries
 import com.example.viewer.FileViewerRepository
 import com.example.viewer.FileViewerState
 import com.example.viewer.ViewerFormatDetector
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -1045,17 +1051,41 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     fun transferSelected(entries: List<BrowserEntry>, destination: BrowserLocation.Directory, isMove: Boolean) {
         viewModelScope.launch {
             _isFileBusy.value = true
-            val res = fileBrowserRepository.transferEntries(entries, destination, isMove)
-            _isFileBusy.value = false
-            res.fold(
-                onSuccess = { count ->
+            try {
+                if (entries.isEmpty()) return@launch
+                val workManager = WorkManager.getInstance(getApplication())
+                val requestId = TransferRequestStore.save(getApplication(), entries, destination, isMove)
+                val requestPath = TransferRequestStore.path(getApplication(), requestId)
+                val request = OneTimeWorkRequestBuilder<TransferWorker>()
+                    .setInputData(
+                        workDataOf(
+                            TransferWorker.KEY_REQUEST_ID to requestId,
+                            TransferWorker.KEY_REQUEST_PATH to requestPath
+                        )
+                    )
+                    .build()
+                workManager.enqueue(request)
+                val info = workManager.getWorkInfoByIdFlow(request.id)
+                    .first { it?.state?.isFinished == true }
+                    ?: error("Transfer worker returned no result")
+
+                if (info.state == androidx.work.WorkInfo.State.SUCCEEDED) {
+                    val count = info.outputData.getInt(TransferWorker.KEY_COMPLETED_COUNT, 0)
                     _selectedIds.value = emptySet()
                     _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
                     if (isMove) adjustLocationAfterDirectoriesRemoved(entries)
                     refreshCurrentLocation()
-                },
-                onFailure = { _statusMessage.value = it.message ?: "Transfer failed" }
-            )
+                } else {
+                    _statusMessage.value =
+                        info.outputData.getString(TransferWorker.KEY_ERROR) ?: "Transfer failed"
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _statusMessage.value = error.message ?: "Transfer failed"
+            } finally {
+                _isFileBusy.value = false
+            }
         }
     }
 

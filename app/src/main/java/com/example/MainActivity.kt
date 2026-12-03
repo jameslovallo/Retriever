@@ -1,5 +1,6 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -17,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
@@ -32,6 +34,7 @@ import com.example.ui.screens.RoverHomeScreen
 import com.example.ui.screens.isNotificationsGranted
 import com.example.ui.screens.isStorageAccessGranted
 import com.example.ui.screens.requiredRuntimePermissions
+import com.example.ui.screens.storageRuntimePermissions
 import com.example.ui.theme.RoverTheme
 
 class MainActivity : ComponentActivity() {
@@ -56,15 +59,22 @@ class MainActivity : ComponentActivity() {
                 var storageGranted by remember { mutableStateOf(isStorageAccessGranted(context)) }
                 var notificationsGranted by remember { mutableStateOf(isNotificationsGranted(context)) }
                 var hasDeniedOnce by remember { mutableStateOf(false) }
+                var continuedWithoutNotifications by rememberSaveable { mutableStateOf(false) }
 
-                val permissionLauncher = rememberLauncherForActivityResult(
+                val storagePermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
                 ) {
                     storageGranted = isStorageAccessGranted(context)
                     notificationsGranted = isNotificationsGranted(context)
-                    if (!storageGranted || !notificationsGranted) {
-                        hasDeniedOnce = true
-                    }
+                    if (!storageGranted) hasDeniedOnce = true
+                }
+
+                val notificationsPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) {
+                    storageGranted = isStorageAccessGranted(context)
+                    notificationsGranted = isNotificationsGranted(context)
+                    if (!notificationsGranted) hasDeniedOnce = true
                 }
 
                 val allFilesLauncher = rememberLauncherForActivityResult(
@@ -72,6 +82,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     storageGranted = isStorageAccessGranted(context)
                     notificationsGranted = isNotificationsGranted(context)
+                    if (!storageGranted) hasDeniedOnce = true
                 }
 
                 val viewModel: RoverViewModel = viewModel()
@@ -101,11 +112,12 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val allGranted = storageGranted && notificationsGranted
+                val showPermissionGate = !storageGranted ||
+                    (!notificationsGranted && !continuedWithoutNotifications)
                 val navIntent = pendingNavIntentState.value
 
-                LaunchedEffect(allGranted, navIntent) {
-                    if (allGranted && navIntent != null) {
+                LaunchedEffect(showPermissionGate, navIntent) {
+                    if (!showPermissionGate && navIntent != null) {
                         val storageId = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_STORAGE_ID)
                         if (!storageId.isNullOrBlank()) {
                             val relPath = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_RELATIVE_PATH).orEmpty()
@@ -117,8 +129,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Crossfade(targetState = allGranted, label = "permission_gate_transition") { granted ->
-                    if (!granted) {
+                Crossfade(targetState = showPermissionGate, label = "permission_gate_transition") { showGate ->
+                    if (showGate) {
                         val showSettings = hasDeniedOnce && neededPermissions.any { perm ->
                             !ActivityCompat.shouldShowRequestPermissionRationale(this@MainActivity, perm)
                         }
@@ -126,14 +138,7 @@ class MainActivity : ComponentActivity() {
                             storageGranted = storageGranted,
                             notificationsGranted = notificationsGranted,
                             showSettingsFallback = showSettings,
-                            onRequestPermissions = {
-                                if (neededPermissions.isNotEmpty()) {
-                                    permissionLauncher.launch(neededPermissions.toTypedArray())
-                                } else {
-                                    notificationsGranted = isNotificationsGranted(context)
-                                }
-                            },
-                            onRequestAllFilesAccess = {
+                            onRequestStorage = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                     val appSpecific = Intent(
                                         Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -142,8 +147,21 @@ class MainActivity : ComponentActivity() {
                                     val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                                     runCatching { allFilesLauncher.launch(appSpecific) }
                                         .onFailure { runCatching { allFilesLauncher.launch(fallback) } }
+                                } else {
+                                    val permissions = storageRuntimePermissions()
+                                    if (permissions.isNotEmpty()) {
+                                        storagePermissionLauncher.launch(permissions.toTypedArray())
+                                    }
                                 }
-                            }
+                            },
+                            onRequestNotifications = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notificationsGranted = true
+                                }
+                            },
+                            onContinue = { continuedWithoutNotifications = storageGranted }
                         )
                     } else {
                         RoverHomeScreen(

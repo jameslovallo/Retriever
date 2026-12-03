@@ -281,18 +281,14 @@ fun formatStorageCompactGb(storage: StorageVolumeInfo): String? {
     return "${usedGb}/${totalGb} GB"
 }
 
-fun formatStorageUsageLine(storage: StorageVolumeInfo): String {
+fun formatStorageUsageLine(storage: StorageVolumeInfo): String? {
     if (!storage.isLinkedSaf) return "Tap to link folder"
     val used = storage.usedBytes
     val free = storage.freeBytes
-    return when {
-        used != null && free != null ->
-            "${FileBrowserRepository.formatCompactBytes(used)} used • ${FileBrowserRepository.formatCompactBytes(free)} free"
-        used != null ->
-            "${FileBrowserRepository.formatCompactBytes(used)} used • — free"
-        free != null ->
-            "— used • ${FileBrowserRepository.formatCompactBytes(free)} free"
-        else -> "Space info unavailable"
+    return if (used != null && free != null) {
+        "${FileBrowserRepository.formatCompactBytes(used)} used • ${FileBrowserRepository.formatCompactBytes(free)} free"
+    } else {
+        null
     }
 }
 

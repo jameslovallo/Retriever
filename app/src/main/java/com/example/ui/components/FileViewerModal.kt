@@ -5,7 +5,7 @@ import android.content.Context
 import android.text.format.DateUtils
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -123,6 +123,7 @@ import com.example.viewer.TextPreviewContent
 import com.example.viewer.ViewerContentKind
 import com.example.viewer.ViewerFormatDetector
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -184,7 +185,16 @@ fun FileViewerDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        BackHandler(onBack = onDismiss)
+        val backProgress = remember { mutableFloatStateOf(0f) }
+        PredictiveBackHandler {
+            try {
+                it.collect { backProgress.floatValue = it.progress }
+                backProgress.floatValue = 0f
+                onDismiss()
+            } catch (_: CancellationException) {
+                backProgress.floatValue = 0f
+            }
+        }
 
         val containerBg = if (isDarkTheater) Color(0xFF0E1014) else MaterialTheme.colorScheme.background
         val barBg = if (isDarkTheater) {
@@ -198,6 +208,12 @@ fun FileViewerDialog(
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val progress = backProgress.floatValue
+                    scaleX = 1f - 0.035f * progress
+                    scaleY = 1f - 0.035f * progress
+                    translationX = size.width * 0.06f * progress
+                }
                 .testTag("file_viewer_dialog"),
             containerColor = containerBg,
             topBar = {

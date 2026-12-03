@@ -16,6 +16,7 @@ import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -461,12 +462,14 @@ class FileBrowserRepository(
     suspend fun transferEntries(
         entries: List<BrowserEntry>,
         destination: BrowserLocation.Directory,
-        isMove: Boolean
+        isMove: Boolean,
+        onProgress: suspend (completed: Int, total: Int) -> Unit = { _, _ -> }
     ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             var count = 0
             val dstKind = destination.storage.kind
-            for (entry in entries) {
+            for (index in entries.indices) {
+                val entry = entries[index]
                 val srcKind = entry.storageKind
                 val ok = when {
                     srcKind.isLocal() && dstKind.isLocal() -> {
@@ -479,7 +482,11 @@ class FileBrowserRepository(
                         res.isSuccess
                     }
                     srcKind == StorageKind.REMOTE && dstKind == StorageKind.REMOTE -> {
-                        val targetRemoteId = destination.storage.remoteId ?: continue
+                        val targetRemoteId = destination.storage.remoteId
+                        if (targetRemoteId == null) {
+                            onProgress(index + 1, entries.size)
+                            continue
+                        }
                         val targetParentDocId = "$targetRemoteId:${destination.relativePath.trim('/')}"
                         if (isMove) {
                             val srcRel = entry.path.trim('/')
@@ -491,7 +498,11 @@ class FileBrowserRepository(
                         }
                     }
                     srcKind.isLocal() && dstKind == StorageKind.REMOTE -> {
-                        val targetRemoteId = destination.storage.remoteId ?: continue
+                        val targetRemoteId = destination.storage.remoteId
+                        if (targetRemoteId == null) {
+                            onProgress(index + 1, entries.size)
+                            continue
+                        }
                         val baseRel = destination.relativePath.trim('/')
                         val destRel = if (baseRel.isEmpty()) entry.name else "$baseRel/${entry.name}"
                         val localFile = File(entry.path)
@@ -526,13 +537,21 @@ class FileBrowserRepository(
                         }
                     }
                     dstKind == StorageKind.SAF_TREE -> {
-                        val treeUri = destination.storage.treeUri ?: continue
+                        val treeUri = destination.storage.treeUri
+                        if (treeUri == null) {
+                            onProgress(index + 1, entries.size)
+                            continue
+                        }
                         val parentDocId = destination.safTrail.lastOrNull()?.first
                             ?: destination.relativePath.takeIf { it.isNotBlank() }
                         if (entry.isDirectory) {
                             false
                         } else {
-                            val localSrc = materializeEntryToTempFile(entry) ?: continue
+                            val localSrc = materializeEntryToTempFile(entry)
+                            if (localSrc == null) {
+                                onProgress(index + 1, entries.size)
+                                continue
+                            }
                             SafDriveBridge.uploadLocalFileToTree(
                                 context,
                                 treeUri,
@@ -553,7 +572,11 @@ class FileBrowserRepository(
                         } else {
                             val destDir = resolveLocalDirectory(destination.storage, destination.relativePath)
                             val target = uniqueLocalFile(destDir, entry.name)
-                            val treeUri = entry.treeUri ?: continue
+                            val treeUri = entry.treeUri
+                            if (treeUri == null) {
+                                onProgress(index + 1, entries.size)
+                                continue
+                            }
                             val downloaded = SafDriveBridge.copyDocumentToLocalFile(context, treeUri, entry.path, target)
                             if (downloaded != null) {
                                 if (isMove) SafDriveBridge.deleteDocument(context, treeUri, entry.path)
@@ -564,8 +587,13 @@ class FileBrowserRepository(
                     else -> false
                 }
                 if (ok) count++
+                onProgress(index + 1, entries.size)
             }
-            count
+            Result.success(count)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
     }
 

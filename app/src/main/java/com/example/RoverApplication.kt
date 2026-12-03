@@ -4,12 +4,14 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.example.data.RemoteRepository
 import com.example.files.FileBrowserRepository
 import com.example.files.ThumbnailManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 
-class RoverApplication : Application() {
+open class RoverApplication : Application(), Configuration.Provider {
 
     val oauthCompletedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
@@ -29,9 +31,19 @@ class RoverApplication : Application() {
         com.example.viewer.FileViewerRepository(applicationContext, repository)
     }
 
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
+
     override fun onCreate() {
         super.onCreate()
+        initializeWorkManagerForApp()
         createNotificationChannel()
+    }
+
+    protected open fun initializeWorkManagerForApp() {
+        if (!WorkManager.isInitialized()) {
+            WorkManager.initialize(this, workManagerConfiguration)
+        }
     }
 
     private fun createNotificationChannel() {

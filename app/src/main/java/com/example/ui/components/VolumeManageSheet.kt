@@ -10,13 +10,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,7 +26,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -150,17 +149,22 @@ fun VolumeManageSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TextButton(
+                    ModalActionButton(
+                        icon = Icons.Rounded.Close,
+                        label = "Cancel",
+                        testTag = "manage_rename_cancel",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             editingName = false
                             draftName = volume.volumeName
                             renameError = null
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Cancel")
-                    }
-                    Button(
+                        }
+                    )
+                    ModalActionButton(
+                        icon = Icons.Rounded.Check,
+                        label = "Save",
+                        testTag = "manage_rename_save",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             onRename(volume.id, draftName) { err ->
                                 if (err == null) {
@@ -169,12 +173,8 @@ fun VolumeManageSheet(
                                     renameError = err
                                 }
                             }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Save")
-                    }
+                        }
+                    )
                 }
             } else {
                 Row(

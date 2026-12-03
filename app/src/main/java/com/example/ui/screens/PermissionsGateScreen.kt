@@ -8,7 +8,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.widget.ImageView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
@@ -37,8 +39,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -49,20 +53,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.ui.components.RoverDogBadge
 
 @Composable
 fun PermissionsGateScreen(
     storageGranted: Boolean,
     notificationsGranted: Boolean,
     showSettingsFallback: Boolean,
-    onRequestPermissions: () -> Unit,
-    onRequestAllFilesAccess: () -> Unit,
+    onRequestStorage: () -> Unit,
+    onRequestNotifications: () -> Unit,
+    onContinue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -104,7 +108,18 @@ fun PermissionsGateScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                RoverDogBadge(size = 80.dp)
+                AndroidView(
+                    factory = { viewContext ->
+                        ImageView(viewContext).apply {
+                            setImageResource(R.mipmap.ic_launcher)
+                            contentDescription = viewContext.getString(R.string.app_name)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                        }
+                    },
+                    modifier = Modifier
+                        .size(80.dp)
+                        .testTag("permissions_app_icon")
+                )
                 Spacer(modifier = Modifier.height(22.dp))
                 Text(
                     text = stringResource(R.string.permissions_title),
@@ -132,11 +147,8 @@ fun PermissionsGateScreen(
                     title = "Storage Access",
                     description = "Browse, rename, archive, and organize local folders.",
                     isGranted = storageGranted,
-                    statusLabel = if (storageGranted) {
-                        stringResource(R.string.permissions_status_granted)
-                    } else {
-                        stringResource(R.string.permissions_status_required)
-                    }
+                    testTag = "permission_storage_toggle",
+                    onRequest = onRequestStorage
                 )
 
                 PermissionRowCard(
@@ -144,11 +156,8 @@ fun PermissionsGateScreen(
                     title = "Transfer Notifications",
                     description = "Shows progress for cloud transfers.",
                     isGranted = notificationsGranted,
-                    statusLabel = if (notificationsGranted) {
-                        stringResource(R.string.permissions_status_granted)
-                    } else {
-                        stringResource(R.string.permissions_status_required)
-                    }
+                    testTag = "permission_notifications_toggle",
+                    onRequest = onRequestNotifications
                 )
             }
 
@@ -158,30 +167,16 @@ fun PermissionsGateScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!storageGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Button(
-                        onClick = onRequestAllFilesAccess,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("grant_files_permission_button"),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(stringResource(R.string.permissions_grant_files_cta))
-                    }
-                }
-
-                if (!notificationsGranted || (!storageGranted && Build.VERSION.SDK_INT < Build.VERSION_CODES.R)) {
-                    Button(
-                        onClick = onRequestPermissions,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("grant_permissions_button"),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(stringResource(R.string.permissions_grant_cta))
-                    }
+                Button(
+                    onClick = onContinue,
+                    enabled = storageGranted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("permissions_continue_button"),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Text(stringResource(R.string.permissions_grant_cta))
                 }
 
                 if (showSettingsFallback) {
@@ -215,10 +210,19 @@ private fun PermissionRowCard(
     title: String,
     description: String,
     isGranted: Boolean,
-    statusLabel: String
+    testTag: String,
+    onRequest: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                enabled = !isGranted,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onRequest
+            ),
         shape = RoundedCornerShape(22.dp)
     ) {
         Row(
@@ -251,51 +255,11 @@ private fun PermissionRowCard(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        color = if (isGranted) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer
-                        },
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (isGranted) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            Text(
-                                text = statusLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isGranted) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                }
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = description,
@@ -303,6 +267,12 @@ private fun PermissionRowCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            Switch(
+                checked = isGranted,
+                onCheckedChange = { enabled -> if (enabled) onRequest() },
+                enabled = !isGranted,
+                modifier = Modifier.testTag(testTag)
+            )
         }
     }
 }
@@ -311,10 +281,16 @@ fun requiredRuntimePermissions(): List<String> = buildList {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         add(Manifest.permission.POST_NOTIFICATIONS)
     }
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-        add(Manifest.permission.READ_EXTERNAL_STORAGE)
-        add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-    }
+    addAll(storageRuntimePermissions())
+}
+
+fun storageRuntimePermissions(): List<String> = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+    listOf(
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE
+    )
+} else {
+    emptyList()
 }
 
 fun isStorageAccessGranted(context: Context): Boolean {

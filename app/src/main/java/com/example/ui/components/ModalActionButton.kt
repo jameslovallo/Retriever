@@ -31,7 +31,7 @@ fun ModalActionButton(
 ) {
     val shape = RoundedCornerShape(16.dp)
     val buttonModifier = modifier
-        .height(48.dp)
+        .height(56.dp)
         .then(testTag?.let { Modifier.testTag(it) } ?: Modifier)
 
     if (destructive) {

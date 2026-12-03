@@ -34,10 +34,12 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.RoverPreferences
 import com.example.files.FileBrowserRepository
 import com.example.files.LocalStorageEngine
 import com.example.model.BrowserEntry
+import com.example.model.BrowserLocation
 import com.example.model.FileSortField
 import com.example.model.HiddenItem
 import com.example.model.PinnedFavorite
@@ -46,7 +48,13 @@ import com.example.model.RenameToken
 import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
+import com.example.model.StorageVolumeInfo
+import com.example.ui.components.computeStorageUsageFraction
+import com.example.ui.components.formatStorageCompactGb
+import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.components.providerIconResource
+import com.example.transfer.PendingTransfer
+import com.example.transfer.TransferRequestStore
 import com.example.rclone.LocalTunnelProxy
 import com.example.rclone.RcloneEngine
 import com.example.saf.RoverDocumentsProvider
@@ -56,6 +64,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -69,12 +78,23 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 
+class TestRoverApplication : RoverApplication() {
+    override fun initializeWorkManagerForApp() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(this)
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = RoverApplication::class)
+@Config(sdk = [34], application = TestRoverApplication::class)
 class ExampleRobolectricTest {
 
     @get:Rule
     val composeRule = createEmptyComposeRule()
+
+    @After
+    fun closeWorkManager() {
+        WorkManagerTestInitHelper.closeWorkDatabase()
+    }
 
     @Test
     fun appNameAndSemanticVersionAreConfigured() {
@@ -82,6 +102,58 @@ class ExampleRobolectricTest {
         assertEquals("Rover", context.getString(R.string.app_name))
         assertTrue(Regex("^\\d+\\.\\d+\\.\\d+$").matches(BuildConfig.VERSION_NAME))
         assertTrue(BuildConfig.VERSION_CODE >= 1)
+    }
+
+    @Test
+    fun missingStorageMetricsDoNotProducePlaceholderTextOrProgress() {
+        val storage = StorageVolumeInfo(
+            id = "remote:unknown-quota",
+            name = "Unknown quota",
+            kind = StorageKind.REMOTE
+        )
+
+        assertNull(formatStorageUsageLine(storage))
+        assertNull(formatStorageCompactGb(storage))
+        assertNull(computeStorageUsageFraction(storage))
+    }
+
+    @Test
+    fun backgroundTransferRequestCanBeRestoredFromPersistentStorage() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val entry = BrowserEntry(
+            id = "source-file",
+            name = "notes.txt",
+            path = "source/notes.txt",
+            isDirectory = false,
+            sizeBytes = 12L,
+            createdAtMs = 1L,
+            lastModifiedMs = 2L,
+            lastAccessedMs = 3L,
+            mimeType = "text/plain",
+            extension = "txt",
+            storageId = "internal",
+            storageKind = StorageKind.INTERNAL
+        )
+        val destination = BrowserLocation.Directory(
+            storage = StorageVolumeInfo(
+                id = "internal",
+                name = "Internal",
+                kind = StorageKind.INTERNAL,
+                rootPath = "/storage/emulated/0",
+                isLinkedSaf = false
+            ),
+            relativePath = "destination",
+            safTrail = listOf("document-id" to "Destination")
+        )
+        val expected = PendingTransfer(listOf(entry), destination, isMove = true)
+        val requestId = TransferRequestStore.save(context, expected.entries, destination, expected.isMove)
+        val requestPath = TransferRequestStore.path(context, requestId)
+
+        try {
+            assertEquals(expected, TransferRequestStore.read(context, requestId, requestPath))
+        } finally {
+            TransferRequestStore.delete(context, requestId, requestPath)
+        }
     }
 
     @Test
@@ -179,7 +251,10 @@ class ExampleRobolectricTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 composeRule.waitForIdle()
-                composeRule.onNodeWithTag("grant_permissions_button")
+                composeRule.onNodeWithTag("permission_storage_toggle")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                composeRule.onNodeWithTag("permissions_continue_button")
                     .performScrollTo()
                     .assertIsDisplayed()
 
@@ -806,6 +881,11 @@ class ExampleRobolectricTest {
                     composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.top,
                     composeRule.onNodeWithTag("action_compress").fetchSemanticsNode().boundsInRoot.top,
                     1f
+                )
+                val actionButtonBounds = composeRule.onNodeWithTag("action_copy")
+                    .fetchSemanticsNode().boundsInRoot
+                assertTrue(
+                    actionButtonBounds.height >= with(composeRule.density) { 56.dp.toPx() } - 1f
                 )
                 assertEquals(
                     composeRule.onNodeWithTag("action_toggle_hidden").fetchSemanticsNode().boundsInRoot.top,
@@ -1976,11 +2056,18 @@ class ExampleRobolectricTest {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("action_header_thumbnail").assertIsDisplayed()
+                val headerIconBounds = composeRule.onNodeWithTag("action_header_thumbnail")
+                    .fetchSemanticsNode().boundsInRoot
+                val selectionBadgeBounds = composeRule.onNodeWithTag("action_header_selection_badge")
+                    .fetchSemanticsNode().boundsInRoot
+                assertTrue(selectionBadgeBounds.top < headerIconBounds.top)
+                assertTrue(selectionBadgeBounds.right > headerIconBounds.right)
                 composeRule.onNodeWithTag("action_header_selection_count")
                     .assertIsDisplayed()
                     .assertTextEquals("2")
                 composeRule.onNodeWithTag("action_header_title_multi")
                     .assertTextEquals("2 items in ${workspace.name}")
+                composeRule.onNodeWithText("Batch rename").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_share_button").assertIsDisplayed()
                 composeRule.onNodeWithTag("action_open_with").assertDoesNotExist()
                 composeRule.onNodeWithTag("action_toggle_favorite").assertDoesNotExist()
