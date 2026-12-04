@@ -2819,10 +2819,49 @@ class ExampleRobolectricTest {
         }
     }
 
+    /**
+     * AndroidX FileProvider compares canonical paths with `/` separators. That works on Android
+     * and Linux, but Robolectric on Windows produces `\` paths, so every lookup fails with
+     * "Failed to find configured root". Install a small pass-through strategy for Windows test
+     * runs; Linux/CI still exercises the real FileProvider implementation.
+     */
+    private fun installWindowsFileProviderStrategy(context: Context) {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) return
+        val authority = "${context.packageName}.fileprovider"
+        val strategyInterface = Class.forName("androidx.core.content.FileProvider\$PathStrategy")
+        val strategy = java.lang.reflect.Proxy.newProxyInstance(
+            strategyInterface.classLoader,
+            arrayOf(strategyInterface)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getUriForFile" -> {
+                    val file = args!![0] as File
+                    Uri.Builder()
+                        .scheme("content")
+                        .authority(authority)
+                        .appendPath(file.name)
+                        .build()
+                }
+                "getFileForUri" -> File(args!![0].toString())
+                "equals" -> proxy === args?.firstOrNull()
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "TestFileProviderPathStrategy"
+                else -> null
+            }
+        }
+        val cacheField = androidx.core.content.FileProvider::class.java
+            .getDeclaredField("sCache")
+            .apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val cache = cacheField.get(null) as MutableMap<String, Any>
+        cache[authority] = strategy
+    }
+
     @Test
     @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
     fun contextMenuHidesFileFavoriteAndZipsDirectoryMixBeforeSharing() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        installWindowsFileProviderStrategy(app)
         shadowOf(app).grantPermissions(
             Manifest.permission.READ_EXTERNAL_STORAGE,
             Manifest.permission.WRITE_EXTERNAL_STORAGE

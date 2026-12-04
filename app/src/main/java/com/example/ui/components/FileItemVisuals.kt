@@ -72,26 +72,12 @@ fun shortcutIcon(shortcut: ShortcutType): ImageVector = when (shortcut) {
 }
 
 @Composable
-fun shortcutContainerColor(shortcut: ShortcutType): Color = when (shortcut) {
-    ShortcutType.DOCUMENTS,
-    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.primaryContainer
-    ShortcutType.DOWNLOADS,
-    ShortcutType.AUDIO -> MaterialTheme.colorScheme.secondaryContainer
-    ShortcutType.IMAGES,
-    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.tertiaryContainer
-    ShortcutType.RECENT -> MaterialTheme.colorScheme.surfaceContainerHighest
-}
+fun shortcutContainerColor(@Suppress("UNUSED_PARAMETER") shortcut: ShortcutType): Color =
+    MaterialTheme.colorScheme.surfaceContainerHighest
 
 @Composable
-fun shortcutContentColor(shortcut: ShortcutType): Color = when (shortcut) {
-    ShortcutType.DOCUMENTS,
-    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.onPrimaryContainer
-    ShortcutType.DOWNLOADS,
-    ShortcutType.AUDIO -> MaterialTheme.colorScheme.onSecondaryContainer
-    ShortcutType.IMAGES,
-    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.onTertiaryContainer
-    ShortcutType.RECENT -> MaterialTheme.colorScheme.onSurfaceVariant
-}
+fun shortcutContentColor(@Suppress("UNUSED_PARAMETER") shortcut: ShortcutType): Color =
+    MaterialTheme.colorScheme.onSurfaceVariant
 
 @Composable
 fun storageIcon(storage: StorageVolumeInfo): ImageVector = when (storage.kind) {

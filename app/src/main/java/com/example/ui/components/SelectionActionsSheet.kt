@@ -342,7 +342,7 @@ fun SelectionActionsSheet(
                     else -> "Share"
                 }
                 ModalActionButton(
-                    icon = if (needsZipToShare) zipActionIcon else Icons.Rounded.Share,
+                    icon = Icons.Rounded.Share,
                     label = shareLabel,
                     prominent = true,
                     isInProgress = isZipSharing,

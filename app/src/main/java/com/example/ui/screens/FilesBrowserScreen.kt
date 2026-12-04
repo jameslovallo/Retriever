@@ -775,7 +775,8 @@ fun FilesBrowserScreen(
                                 }
                             } else if (!isHome) {
                                 val showGooglePhotosAction = remember(state.location) {
-                                    state.location == BrowserLocation.Category(ShortcutType.IMAGES) &&
+                                    val category = (state.location as? BrowserLocation.Category)?.shortcut
+                                    (category == ShortcutType.IMAGES || category == ShortcutType.VIDEOS) &&
                                         isGooglePhotosInstalled(context)
                                 }
                                 if (showGooglePhotosAction) {
