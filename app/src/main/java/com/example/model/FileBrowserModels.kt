@@ -46,11 +46,8 @@ data class PinnedFavorite(
     val storageId: String,
     val storageKind: StorageKind,
     val relativePath: String,
-    val isDirectory: Boolean = true,
     val remoteId: String? = null,
-    val treeUri: String? = null,
-    val mimeType: String = "",
-    val extension: String = ""
+    val treeUri: String? = null
 )
 
 data class HiddenItem(

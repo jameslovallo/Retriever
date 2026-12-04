@@ -88,53 +88,62 @@ class FileBrowserRepository(
         if (cleanQuery.isEmpty()) return@withContext emptyList()
 
         storages.mapNotNull { storage ->
-            val raw: List<BrowserEntry> = when (storage.kind) {
-                StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
-                    localEngine.searchLocalStorage(storage, cleanQuery, showHidden = showHidden)
-                }
-                StorageKind.REMOTE -> {
-                    val remoteId = storage.remoteId ?: return@mapNotNull null
-                    val cachedOrDrive = remoteRepository.searchSafDocumentsSync(remoteId, cleanQuery)
-                    val remoteEntries = if (cachedOrDrive.isNotEmpty()) {
-                        cachedOrDrive
-                    } else {
-                        remoteRepository.listSafChildrenSync("$remoteId:").filter {
-                            it.name.contains(cleanQuery, ignoreCase = true)
+            currentCoroutineContext().ensureActive()
+            val raw: List<BrowserEntry> = try {
+                when (storage.kind) {
+                    StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                        localEngine.searchLocalStorage(storage, cleanQuery, showHidden = showHidden)
+                    }
+                    StorageKind.REMOTE -> {
+                        val remoteId = storage.remoteId ?: return@mapNotNull null
+                        val cachedOrDrive = remoteRepository.searchSafDocumentsSync(remoteId, cleanQuery)
+                        val remoteEntries = if (cachedOrDrive.isNotEmpty()) {
+                            cachedOrDrive
+                        } else {
+                            remoteRepository.listSafChildrenSync("$remoteId:").filter {
+                                it.name.contains(cleanQuery, ignoreCase = true)
+                            }
+                        }
+                        remoteEntries.mapNotNull { item ->
+                            if (!showHidden && isHiddenPathOrName(item.name, item.path)) {
+                                return@mapNotNull null
+                            }
+                            val ext = if (item.isDirectory) "" else item.name.substringAfterLast('.', "").lowercase(Locale.US)
+                            BrowserEntry(
+                                id = item.documentId,
+                                name = item.name,
+                                path = item.path,
+                                isDirectory = item.isDirectory,
+                                sizeBytes = item.sizeBytes,
+                                createdAtMs = item.lastModifiedMs,
+                                lastModifiedMs = item.lastModifiedMs,
+                                lastAccessedMs = item.lastModifiedMs,
+                                mimeType = if (item.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else item.mimeType,
+                                extension = ext,
+                                storageId = storage.id,
+                                storageKind = StorageKind.REMOTE,
+                                remoteId = remoteId,
+                                childCount = null
+                            )
                         }
                     }
-                    remoteEntries.mapNotNull { item ->
-                        if (!showHidden && isHiddenPathOrName(item.name, item.path)) {
-                            return@mapNotNull null
-                        }
-                        val ext = if (item.isDirectory) "" else item.name.substringAfterLast('.', "").lowercase(Locale.US)
-                        BrowserEntry(
-                            id = item.documentId,
-                            name = item.name,
-                            path = item.path,
-                            isDirectory = item.isDirectory,
-                            sizeBytes = item.sizeBytes,
-                            createdAtMs = item.lastModifiedMs,
-                            lastModifiedMs = item.lastModifiedMs,
-                            lastAccessedMs = item.lastModifiedMs,
-                            mimeType = if (item.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else item.mimeType,
-                            extension = ext,
-                            storageId = storage.id,
-                            storageKind = StorageKind.REMOTE,
-                            remoteId = remoteId,
-                            childCount = null
-                        )
+                    StorageKind.SAF_TREE -> {
+                        val treeUri = storage.treeUri ?: return@mapNotNull null
+                        SafDriveBridge.listTreeChildren(context, treeUri, null, storage.id)
+                            .filter {
+                                it.name.contains(cleanQuery, ignoreCase = true) &&
+                                    (showHidden || !LocalStorageEngine.isHiddenOrSystemEntry(it.name))
+                            }
                     }
                 }
-                StorageKind.SAF_TREE -> {
-                    val treeUri = storage.treeUri ?: return@mapNotNull null
-                    SafDriveBridge.listTreeChildren(context, treeUri, null, storage.id)
-                        .filter {
-                            it.name.contains(cleanQuery, ignoreCase = true) &&
-                                (showHidden || !LocalStorageEngine.isHiddenOrSystemEntry(it.name))
-                        }
-                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
             }
-            val visibleRaw = raw.filterNot { it.isSystemUtilityFile }
+            val visibleRaw = raw
+                .filterNot { it.isSystemUtilityFile }
+                .distinctBy { it.id }
             if (visibleRaw.isEmpty()) null
             else SearchStorageGroup(
                 storage = storage,
@@ -666,6 +675,78 @@ class FileBrowserRepository(
             }
             if (uris.isEmpty()) error("No shareable files selected")
             uris
+        }
+    }
+
+    suspend fun prepareZipShareUri(
+        entries: List<BrowserEntry>,
+        onProgress: suspend (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        if (entries.isEmpty()) return@withContext Result.failure(IllegalArgumentException("No items selected"))
+        val stageRoot = File(context.cacheDir, "zip_share_stage_${System.currentTimeMillis()}").apply { mkdirs() }
+        val shareDir = File(context.cacheDir, "share_stage").apply { mkdirs() }
+        val rawZipName = if (entries.size == 1) {
+            "${LocalStorageEngine.sanitizeName(entries.first().name)}.zip"
+        } else {
+            "Share_${entries.size}_items.zip"
+        }
+        val destZip = uniqueLocalFile(shareDir, rawZipName)
+
+        try {
+            onProgress(0, entries.size.coerceAtLeast(1))
+            val sourceFiles = mutableListOf<File>()
+            for (entry in entries) {
+                currentCoroutineContext().ensureActive()
+                when (entry.storageKind) {
+                    StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                        val file = File(entry.path)
+                        if (file.exists()) {
+                            sourceFiles.add(file)
+                        }
+                    }
+                    StorageKind.REMOTE -> {
+                        if (entry.isDirectory) {
+                            val subDir = uniqueLocalFile(stageRoot, LocalStorageEngine.sanitizeName(entry.name)).apply {
+                                mkdirs()
+                            }
+                            downloadRemoteDirectoryToLocal(entry.id, subDir)
+                            sourceFiles.add(subDir)
+                        } else {
+                            remoteRepository.prepareLocalReadFileSync(entry.id)?.let { downloaded ->
+                                val target = uniqueLocalFile(stageRoot, LocalStorageEngine.sanitizeName(entry.name))
+                                downloaded.copyTo(target, overwrite = true)
+                                sourceFiles.add(target)
+                            }
+                        }
+                    }
+                    StorageKind.SAF_TREE -> {
+                        val treeUri = entry.treeUri ?: continue
+                        if (!entry.isDirectory) {
+                            val target = uniqueLocalFile(stageRoot, LocalStorageEngine.sanitizeName(entry.name))
+                            SafDriveBridge.copyDocumentToLocalFile(context, treeUri, entry.path, target)?.let {
+                                sourceFiles.add(it)
+                            }
+                        }
+                    }
+                }
+            }
+            if (sourceFiles.isEmpty()) error("No readable files or folders found to share")
+            localEngine.createZipArchiveWithProgress(
+                sources = sourceFiles,
+                destZip = destZip,
+                onProgress = onProgress
+            ).getOrThrow()
+            currentCoroutineContext().ensureActive()
+            val authority = "${context.packageName}.fileprovider"
+            Result.success(FileProvider.getUriForFile(context, authority, destZip))
+        } catch (cancelled: CancellationException) {
+            destZip.delete()
+            throw cancelled
+        } catch (error: Throwable) {
+            destZip.delete()
+            Result.failure(error)
+        } finally {
+            stageRoot.deleteRecursively()
         }
     }
 

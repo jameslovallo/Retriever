@@ -262,7 +262,6 @@ internal fun resolveDirectoryForPinnedFavorite(
     favorite: PinnedFavorite,
     storages: List<StorageVolumeInfo>
 ): BrowserLocation.Directory? {
-    if (!favorite.isDirectory) return null
     val storage = storages.firstOrNull { it.id == favorite.storageId } ?: return null
     return when (storage.kind) {
         StorageKind.SAF_TREE -> {

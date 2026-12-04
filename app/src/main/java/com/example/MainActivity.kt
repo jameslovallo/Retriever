@@ -180,11 +180,7 @@ class MainActivity : ComponentActivity() {
                             thumbnailManager = viewModel.thumbnailManager,
                             viewerRepository = viewModel.fileViewerRepository,
                             onOpenCategory = viewModel::openCategory,
-                            onOpenPinnedFavorite = { fav ->
-                                viewModel.openPinnedFavorite(fav) { singleFile ->
-                                    viewModel.handleTappedFile(singleFile)
-                                }
-                            },
+                            onOpenPinnedFavorite = viewModel::openPinnedFavorite,
                             onOpenStorage = viewModel::openStorage,
                             onOpenHome = viewModel::openHome,
                             onRefreshCurrentLocation = viewModel::refreshCurrentLocation,
@@ -216,6 +212,8 @@ class MainActivity : ComponentActivity() {
                             onTransferEntries = viewModel::transferSelected,
                             onCancelTransfer = viewModel::cancelTransfer,
                             onShareEntries = viewModel::shareEntries,
+                            onZipAndShareEntries = viewModel::zipAndShareEntries,
+                            onCancelZipAndShare = viewModel::cancelZipAndShare,
                             onOpenSingleFile = viewModel::openSingleFile,
                             loadFolderChildren = viewModel::loadFolderPickerChildren,
                             onToggleGlobalSearchActive = viewModel::setGlobalSearchActive,

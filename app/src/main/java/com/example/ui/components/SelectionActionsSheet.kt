@@ -11,10 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
-import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,14 +53,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.files.FileBrowserRepository
 import com.example.files.ThumbnailManager
 import com.example.model.BrowserEntry
+import com.example.ui.ZipAndShareProgress
 
 private enum class PendingBottomConfirmation {
     NONE,
@@ -78,9 +80,12 @@ fun SelectionActionsSheet(
     @Suppress("UNUSED_PARAMETER") parentDirectoryName: String,
     isSingleFavorited: Boolean,
     areSelectedHidden: Boolean,
+    zipAndShareProgress: ZipAndShareProgress? = null,
     onToggleFavorite: () -> Unit,
     onToggleHidden: () -> Unit,
     onShare: () -> Unit,
+    onZipAndShare: () -> Unit = {},
+    onCancelZipAndShare: () -> Unit = {},
     onRenameSingle: (String) -> Unit,
     onBatchRename: () -> Unit,
     onCompress: () -> Unit,
@@ -97,8 +102,11 @@ fun SelectionActionsSheet(
     }
 
     val single = selectedEntries.singleOrNull()
-    val hasShareableFiles = selectedEntries.any { !it.isDirectory }
+    val needsZipToShare = selectedEntries.any { it.isDirectory }
     val isSingleZip = single?.isZipArchive == true
+    val isZipSharing = zipAndShareProgress != null
+    val zipActionIcon = ImageVector.vectorResource(R.drawable.folder_zip_24)
+
     var isEditingTitle by remember(selectionKey) { mutableStateOf(false) }
     var editedTitle by remember(single?.id) { mutableStateOf(single?.name.orEmpty()) }
     val titleFocusRequester = remember { FocusRequester() }
@@ -107,18 +115,25 @@ fun SelectionActionsSheet(
         if (isEditingTitle) titleFocusRequester.requestFocus()
     }
 
+    fun dismissSheet() {
+        if (isZipSharing) {
+            onCancelZipAndShare()
+        }
+        onDismiss()
+    }
+
     fun saveTitle() {
         val entry = single ?: return
         if (editedTitle.isBlank()) return
         isEditingTitle = false
         if (editedTitle != entry.name) {
-            onDismiss()
+            dismissSheet()
             onRenameSingle(editedTitle)
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismissSheet,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -134,7 +149,7 @@ fun SelectionActionsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 4.dp),
+                    .padding(top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -148,8 +163,7 @@ fun SelectionActionsSheet(
                 } else {
                     MultiSelectionIconBox(
                         entries = selectedEntries,
-                        thumbnailManager = thumbnailManager,
-                        modifier = Modifier.testTag("action_header_thumbnail")
+                        thumbnailManager = thumbnailManager
                     )
                 }
 
@@ -183,7 +197,7 @@ fun SelectionActionsSheet(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
+                                    .clickable(enabled = !isZipSharing) {
                                         editedTitle = single.name
                                         isEditingTitle = true
                                     }
@@ -204,6 +218,7 @@ fun SelectionActionsSheet(
                     }
                     if (isEditingTitle) {
                         IconButton(
+                            enabled = !isZipSharing,
                             onClick = {
                                 editedTitle = single.name
                                 isEditingTitle = false
@@ -214,15 +229,16 @@ fun SelectionActionsSheet(
                         }
                         IconButton(
                             onClick = { saveTitle() },
-                            enabled = editedTitle.isNotBlank(),
+                            enabled = !isZipSharing && editedTitle.isNotBlank(),
                             modifier = Modifier.testTag("action_title_save")
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = "Save name")
                         }
-                    } else if (hasShareableFiles) {
+                    } else if (single.isDirectory) {
                         IconButton(
+                            enabled = !isZipSharing,
                             onClick = {
-                                onDismiss()
+                                dismissSheet()
                                 onToggleFavorite()
                             },
                             modifier = Modifier.testTag("action_toggle_favorite")
@@ -237,8 +253,8 @@ fun SelectionActionsSheet(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable {
-                                onDismiss()
+                            .clickable(enabled = !isZipSharing) {
+                                dismissSheet()
                                 onBatchRename()
                             }
                             .testTag("action_header_title_multi"),
@@ -267,12 +283,13 @@ fun SelectionActionsSheet(
 
             if (isSingleZip) {
                 ModalActionButton(
-                    icon = Icons.Rounded.Unarchive,
+                    icon = zipActionIcon,
                     label = "Extract",
+                    enabled = !isZipSharing,
                     testTag = "action_extract",
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
-                        onDismiss()
+                        dismissSheet()
                         onExtract()
                     }
                 )
@@ -282,52 +299,64 @@ fun SelectionActionsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val showCopyMoveLabels = !hasShareableFiles && single == null
                 ModalActionButton(
                     icon = Icons.Rounded.ContentCopy,
-                    label = if (showCopyMoveLabels) "Copy" else null,
+                    label = null,
                     contentDescription = "Copy",
+                    enabled = !isZipSharing,
                     testTag = "action_copy",
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        onDismiss()
+                        dismissSheet()
                         onCopyTo()
                     }
                 )
                 ModalActionButton(
                     icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                    label = if (showCopyMoveLabels) "Move" else null,
+                    label = null,
                     contentDescription = "Move",
+                    enabled = !isZipSharing,
                     testTag = "action_move",
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        onDismiss()
+                        dismissSheet()
                         onMoveTo()
                     }
                 )
-                if (hasShareableFiles) {
-                    ModalActionButton(
-                        icon = Icons.Rounded.Share,
-                        label = "Share",
-                        testTag = "action_share_button",
-                        modifier = Modifier.weight(2f),
-                        onClick = {
-                            onDismiss()
+                val shareFraction = zipAndShareProgress?.let { progress ->
+                    if (progress.total > 0) {
+                        (progress.completed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        null
+                    }
+                }
+                val shareLabel = when {
+                    zipAndShareProgress != null -> if (shareFraction != null) {
+                        "Zipping ${(shareFraction * 100).toInt()}%"
+                    } else {
+                        "Zipping…"
+                    }
+                    needsZipToShare -> "Zip & share"
+                    else -> "Share"
+                }
+                ModalActionButton(
+                    icon = if (needsZipToShare) zipActionIcon else Icons.Rounded.Share,
+                    label = shareLabel,
+                    isInProgress = isZipSharing,
+                    progressFraction = shareFraction,
+                    progressTestTag = "zip_share_progress_indicator",
+                    testTag = "action_share_button",
+                    modifier = Modifier.weight(2f),
+                    onClick = {
+                        if (isZipSharing) return@ModalActionButton
+                        if (needsZipToShare) {
+                            onZipAndShare()
+                        } else {
+                            dismissSheet()
                             onShare()
                         }
-                    )
-                } else if (single != null) {
-                    ModalActionButton(
-                        icon = if (isSingleFavorited) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        label = if (isSingleFavorited) "Unfavorite" else "Favorite",
-                        testTag = "action_toggle_favorite",
-                        modifier = Modifier.weight(2f),
-                        onClick = {
-                            onDismiss()
-                            onToggleFavorite()
-                        }
-                    )
-                }
+                    }
+                )
             }
 
             AnimatedContent(
@@ -345,13 +374,14 @@ fun SelectionActionsSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             ModalActionButton(
-                                icon = Icons.Rounded.Archive,
+                                icon = zipActionIcon,
                                 label = null,
                                 contentDescription = "Archive",
+                                enabled = !isZipSharing,
                                 testTag = "action_compress",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    onDismiss()
+                                    dismissSheet()
                                     onCompress()
                                 }
                             )
@@ -359,6 +389,7 @@ fun SelectionActionsSheet(
                                 icon = if (areSelectedHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                                 label = null,
                                 contentDescription = if (areSelectedHidden) "Show" else "Hide",
+                                enabled = !isZipSharing,
                                 testTag = "action_toggle_hidden",
                                 modifier = Modifier.weight(1f),
                                 onClick = { pendingConfirmation = PendingBottomConfirmation.HIDE }
@@ -367,6 +398,7 @@ fun SelectionActionsSheet(
                                 icon = Icons.Rounded.DeleteOutline,
                                 label = "Delete",
                                 destructive = true,
+                                enabled = !isZipSharing,
                                 testTag = "action_delete",
                                 modifier = Modifier.weight(2f),
                                 onClick = { pendingConfirmation = PendingBottomConfirmation.DELETE }
@@ -384,10 +416,11 @@ fun SelectionActionsSheet(
                         ModalActionButton(
                             icon = if (areSelectedHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                             label = confirmHideLabel,
+                            enabled = !isZipSharing,
                             testTag = "action_hide_confirm",
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                onDismiss()
+                                dismissSheet()
                                 onToggleHidden()
                             }
                         )
@@ -403,10 +436,11 @@ fun SelectionActionsSheet(
                             icon = Icons.Rounded.DeleteOutline,
                             label = confirmDeleteLabel,
                             destructive = true,
+                            enabled = !isZipSharing,
                             testTag = "action_delete_confirm",
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                onDismiss()
+                                dismissSheet()
                                 onDeleteConfirm()
                             }
                         )
@@ -455,14 +489,19 @@ private fun MultiSelectionIconBox(
     modifier: Modifier = Modifier
 ) {
     val size = 56.dp
+    val badgeSize = 22.dp
+    val badgeOutset = 6.dp
     val previewEntry = entries.firstOrNull { !it.isDirectory } ?: entries.firstOrNull()
 
-    Box(modifier = modifier.size(size)) {
+    Box(modifier = modifier.size(width = size + badgeOutset, height = size + badgeOutset)) {
         if (previewEntry != null) {
             FileThumbnailBox(
                 entry = previewEntry,
                 thumbnailManager = thumbnailManager,
-                size = size
+                size = size,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .testTag("action_header_thumbnail")
             )
         }
         Surface(
@@ -471,11 +510,13 @@ private fun MultiSelectionIconBox(
             shadowElevation = 2.dp,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = 4.dp, y = (-4).dp)
-                .size((size * 0.34f).coerceIn(20.dp, 24.dp))
+                .defaultMinSize(minWidth = badgeSize, minHeight = badgeSize)
                 .testTag("action_header_selection_badge")
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
                 Text(
                     text = entries.size.toString(),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),

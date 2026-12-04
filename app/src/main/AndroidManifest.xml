@@ -20,6 +20,7 @@
 
     <queries>
         <package android:name="com.google.android.apps.docs" />
+        <package android:name="com.google.android.apps.photos" />
         <intent>
             <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
         </intent>

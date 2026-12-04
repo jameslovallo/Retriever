@@ -39,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -50,7 +49,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,13 +84,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,7 +134,6 @@ fun FileViewerDialog(
     viewerRepository: FileViewerRepository,
     thumbnailManager: ThumbnailManager,
     onNavigateDelta: (Int) -> Unit,
-    onOpenWith: (BrowserEntry) -> Unit,
     onShare: (BrowserEntry) -> Unit,
     onExtractArchive: (BrowserEntry) -> Unit,
     onShowMessage: (String) -> Unit,
@@ -292,15 +292,6 @@ fun FileViewerDialog(
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = "Share")
                         }
-                        IconButton(
-                            onClick = { onOpenWith(currentEntry) },
-                            modifier = Modifier.testTag("viewer_open_with_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = "Open with"
-                            )
-                        }
                     }
                 )
             }
@@ -314,7 +305,6 @@ fun FileViewerDialog(
                     contentKind == ViewerContentKind.UNSUPPORTED -> {
                         ViewerUnsupportedSurface(
                             entry = currentEntry,
-                            onOpenWith = { onOpenWith(currentEntry) },
                             onShare = { onShare(currentEntry) }
                         )
                     }
@@ -327,8 +317,7 @@ fun FileViewerDialog(
                         ViewerErrorSurface(
                             message = resolveError ?: "Unable to preview file",
                             isDark = isDarkTheater,
-                            onRetry = { reloadNonce++ },
-                            onOpenWith = { onOpenWith(currentEntry) }
+                            onRetry = { reloadNonce++ }
                         )
                     }
                     resolvedSource != null -> {
@@ -346,19 +335,16 @@ fun FileViewerDialog(
                                 isVideo = contentKind == ViewerContentKind.VIDEO,
                                 siblingEntries = state.items,
                                 viewerRepository = viewerRepository,
-                                thumbnailManager = thumbnailManager,
-                                onOpenWith = { onOpenWith(currentEntry) }
+                                thumbnailManager = thumbnailManager
                             )
                             ViewerContentKind.PDF -> ViewerPdfSurface(
                                 source = source,
-                                viewerRepository = viewerRepository,
-                                onOpenWith = { onOpenWith(currentEntry) }
+                                viewerRepository = viewerRepository
                             )
                             ViewerContentKind.TEXT -> ViewerTextSurface(
                                 source = source,
                                 viewerRepository = viewerRepository,
-                                onCopySuccess = { onShowMessage("Copied text") },
-                                onOpenWith = { onOpenWith(currentEntry) }
+                                onCopySuccess = { onShowMessage("Copied text") }
                             )
                             ViewerContentKind.ARCHIVE -> ViewerArchiveSurface(
                                 entry = currentEntry,
@@ -479,8 +465,7 @@ private fun ViewerMediaSurface(
     isVideo: Boolean,
     siblingEntries: List<BrowserEntry>,
     viewerRepository: FileViewerRepository,
-    thumbnailManager: ThumbnailManager,
-    onOpenWith: () -> Unit
+    thumbnailManager: ThumbnailManager
 ) {
     val context = LocalContext.current
     var activePlayer by remember { mutableStateOf<Player?>(null) }
@@ -602,8 +587,7 @@ private fun ViewerMediaSurface(
                 playerError = null
                 activePlayer?.prepare()
                 activePlayer?.play()
-            },
-            onOpenWith = onOpenWith
+            }
         )
         return
     }
@@ -808,8 +792,7 @@ private fun ViewerAudioSurface(
 @Composable
 private fun ViewerPdfSurface(
     source: ResolvedViewerSource,
-    viewerRepository: FileViewerRepository,
-    onOpenWith: () -> Unit
+    viewerRepository: FileViewerRepository
 ) {
     var session by remember(source.uri) { mutableStateOf<PdfDocumentSession?>(null) }
     var loadError by remember(source.uri) { mutableStateOf<String?>(null) }
@@ -837,8 +820,7 @@ private fun ViewerPdfSurface(
             ViewerErrorSurface(
                 message = loadError ?: "Unable to open PDF",
                 isDark = false,
-                onRetry = null,
-                onOpenWith = onOpenWith
+                onRetry = null
             )
         }
         session == null -> {
@@ -961,8 +943,7 @@ private fun PdfPageCard(
 private fun ViewerTextSurface(
     source: ResolvedViewerSource,
     viewerRepository: FileViewerRepository,
-    onCopySuccess: () -> Unit,
-    onOpenWith: () -> Unit
+    onCopySuccess: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     var preview by remember(source.uri) { mutableStateOf<TextPreviewContent?>(null) }
@@ -984,8 +965,7 @@ private fun ViewerTextSurface(
             ViewerErrorSurface(
                 message = loadError ?: "Unable to read file",
                 isDark = false,
-                onRetry = null,
-                onOpenWith = onOpenWith
+                onRetry = null
             )
         }
         preview == null -> {
@@ -1088,19 +1068,12 @@ private fun ViewerTextSurface(
                                         .fillMaxWidth()
                                         .padding(top = 14.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
+                                    Box(modifier = Modifier.padding(14.dp)) {
                                         Text(
                                             text = "Preview truncated for large file",
                                             style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.weight(1f)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        OutlinedButton(onClick = onOpenWith) {
-                                            Text("Open with")
-                                        }
                                     }
                                 }
                             }
@@ -1136,8 +1109,7 @@ private fun ViewerArchiveSurface(
             ViewerErrorSurface(
                 message = loadError ?: "Unable to open archive",
                 isDark = false,
-                onRetry = null,
-                onOpenWith = { }
+                onRetry = null
             )
         }
         archive == null -> {
@@ -1181,7 +1153,7 @@ private fun ViewerArchiveSurface(
                                 modifier = Modifier.testTag("viewer_archive_extract_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Unarchive,
+                                    imageVector = ImageVector.vectorResource(R.drawable.folder_zip_24),
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1251,7 +1223,6 @@ private fun ViewerArchiveSurface(
 @Composable
 private fun ViewerUnsupportedSurface(
     entry: BrowserEntry,
-    onOpenWith: () -> Unit,
     onShare: () -> Unit
 ) {
     Column(
@@ -1304,32 +1275,18 @@ private fun ViewerUnsupportedSurface(
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
-                onClick = onOpenWith,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.testTag("viewer_fallback_open_with")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("Open with")
-            }
-            OutlinedButton(
-                onClick = onShare,
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("Share")
-            }
+        Button(
+            onClick = onShare,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.testTag("viewer_fallback_share")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Share,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Share")
         }
     }
 }
@@ -1338,8 +1295,7 @@ private fun ViewerUnsupportedSurface(
 private fun ViewerErrorSurface(
     message: String,
     isDark: Boolean,
-    onRetry: (() -> Unit)?,
-    onOpenWith: () -> Unit
+    onRetry: (() -> Unit)?
 ) {
     val contentColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
     Column(
@@ -1362,15 +1318,10 @@ private fun ViewerErrorSurface(
             color = contentColor,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (onRetry != null) {
-                OutlinedButton(onClick = onRetry) {
-                    Text("Retry", color = contentColor)
-                }
-            }
-            Button(onClick = onOpenWith) {
-                Text("Open with")
+        if (onRetry != null) {
+            Spacer(Modifier.height(18.dp))
+            OutlinedButton(onClick = onRetry) {
+                Text("Retry", color = contentColor)
             }
         }
     }

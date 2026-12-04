@@ -128,6 +128,8 @@ fun RoverHomeScreen(
     onTransferEntries: (List<BrowserEntry>, BrowserLocation.Directory, Boolean) -> Unit,
     onCancelTransfer: (String) -> Unit = {},
     onShareEntries: (List<BrowserEntry>, (Intent) -> Unit) -> Unit,
+    onZipAndShareEntries: (List<BrowserEntry>, (Intent) -> Unit) -> Unit = { _, _ -> },
+    onCancelZipAndShare: () -> Unit = {},
     onOpenSingleFile: (BrowserEntry, (Intent) -> Unit) -> Unit,
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onToggleGlobalSearchActive: (Boolean) -> Unit,
@@ -351,6 +353,13 @@ fun RoverHomeScreen(
                         runCatching { context.startActivity(intent) }
                     }
                 },
+                onZipAndShareEntries = { selected, onCompleted ->
+                    onZipAndShareEntries(selected) { intent ->
+                        onCompleted()
+                        runCatching { context.startActivity(intent) }
+                    }
+                },
+                onCancelZipAndShare = onCancelZipAndShare,
                 loadFolderChildren = loadFolderChildren,
                 onOpenRemotesClick = {
                     onCloseModalDrawer()
@@ -523,11 +532,6 @@ fun RoverHomeScreen(
             viewerRepository = viewerRepository,
             thumbnailManager = thumbnailManager,
             onNavigateDelta = onNavigateViewer,
-            onOpenWith = { entry ->
-                onOpenSingleFile(entry) { intent ->
-                    runCatching { context.startActivity(intent) }
-                }
-            },
             onShare = { entry ->
                 onShareEntries(listOf(entry)) { intent ->
                     runCatching { context.startActivity(intent) }

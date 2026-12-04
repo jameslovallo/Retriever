@@ -117,6 +117,11 @@ internal fun computeNavigationDrawerState(
     )
 }
 
+data class ZipAndShareProgress(
+    val completed: Int = 0,
+    val total: Int = 0
+)
+
 data class FileBrowserState(
     val location: BrowserLocation = BrowserLocation.Home,
     val drawerState: NavigationDrawerState = NavigationDrawerState(),
@@ -133,6 +138,7 @@ data class FileBrowserState(
     val selectedIds: Set<String> = emptySet(),
     val isBusy: Boolean = false,
     val activeTransfers: List<ActiveTransferInfo> = emptyList(),
+    val zipAndShareProgress: ZipAndShareProgress? = null,
     val isSearchActive: Boolean = false,
     val searchQuery: String = "",
     val searchGroups: List<SearchStorageGroup> = emptyList(),
@@ -169,6 +175,7 @@ data class FileBrowserState(
         }
 
     fun isEntryFavorited(entry: BrowserEntry): Boolean {
+        if (!entry.isDirectory) return false
         val targetId = "fav:${entry.storageId}:${entry.path.trim('/')}"
         return pinnedFavorites.any { it.id == targetId }
     }
@@ -213,6 +220,13 @@ private data class BrowserOptions(
     val hiddenItems: Set<HiddenItem>
 )
 
+private data class SelectionTransferSlice(
+    val selectedIds: Set<String>,
+    val isBusy: Boolean,
+    val activeTransfers: List<ActiveTransferInfo>,
+    val zipAndShareProgress: ZipAndShareProgress?
+)
+
 class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as RoverApplication
@@ -239,6 +253,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _showHidden = MutableStateFlow(false)
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _isFileBusy = MutableStateFlow(false)
+    private val _zipAndShareProgress = MutableStateFlow<ZipAndShareProgress?>(null)
     private val _isGlobalSearchActive = MutableStateFlow(false)
     private val _globalSearchQuery = MutableStateFlow("")
     private val _searchGroups = MutableStateFlow<List<SearchStorageGroup>>(emptyList())
@@ -247,6 +262,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private var oauthJob: Job? = null
     private var loadJob: Job? = null
     private var searchJob: Job? = null
+    private var zipAndShareJob: Job? = null
 
     private val favoritesAndSafFlow = combine(
         preferences.homeShortcuts,
@@ -289,12 +305,17 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val browserUiFlow = combine(
         browserCoreFlow,
         browserOptionsFlow,
-        combine(_selectedIds, _isFileBusy, activeTransferTracker.transfers) { sel, busy, transfers ->
-            Triple(sel, busy, transfers)
+        combine(
+            _selectedIds,
+            _isFileBusy,
+            activeTransferTracker.transfers,
+            _zipAndShareProgress
+        ) { sel, busy, transfers, zipShare ->
+            SelectionTransferSlice(sel, busy, transfers, zipShare)
         },
         globalSearchUiFlow,
         _drawerState
-    ) { core, opts, selBusyTransfers, searchTuple, drawer ->
+    ) { core, opts, transferSlice, searchTuple, drawer ->
         val (loc, shortcuts, pinned) = core.first
         val (storages, safStatus, entriesLoading) = core.second
         val (entries, loading) = entriesLoading
@@ -302,7 +323,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val sortCfg = opts.sortConfig
         val showHidden = opts.showHidden
         val hiddenItems = opts.hiddenItems
-        val (selected, busy, transfers) = selBusyTransfers
+        val selected = transferSlice.selectedIds
+        val busy = transferSlice.isBusy
+        val transfers = transferSlice.activeTransfers
+        val zipShare = transferSlice.zipAndShareProgress
         val (searchActive, searchQuery, groupsSearching) = searchTuple
         val (groups, searching) = groupsSearching
         val visibleEntries = if (showHidden) {
@@ -313,7 +337,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val visibleFavorites = pinned.filterNot { favorite ->
-            isSystemUtilityFileName(favorite.label, favorite.isDirectory) ||
+            isSystemUtilityFileName(favorite.label, isDirectory = true) ||
                 (!showHidden && hiddenItems.any { it.hides(favorite) })
         }
         val visibleSearchGroups = groups.mapNotNull { group ->
@@ -344,6 +368,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             selectedIds = selected,
             isBusy = busy,
             activeTransfers = transfers,
+            zipAndShareProgress = zipShare,
             isSearchActive = searchActive,
             searchQuery = searchQuery,
             searchGroups = visibleSearchGroups,
@@ -621,15 +646,22 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         _isGlobalSearching.value = true
-        val storages = uiState.value.browser.storages.ifEmpty {
-            fileBrowserRepository.listStorages(uiState.value.mountedRemotes, _googleDriveSaf.value)
+        try {
+            val storages = uiState.value.browser.storages.ifEmpty {
+                fileBrowserRepository.listStorages(uiState.value.mountedRemotes, _googleDriveSaf.value)
+            }
+            val sort = uiState.value.browser.sortConfig
+            val results = fileBrowserRepository.globalSearch(clean, storages, sort, _showHidden.value)
+            if (_isGlobalSearchActive.value && _globalSearchQuery.value.trim() == clean) {
+                _searchGroups.value = results
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            _statusMessage.value = err.message ?: "Search failed"
+        } finally {
+            _isGlobalSearching.value = false
         }
-        val sort = uiState.value.browser.sortConfig
-        val results = fileBrowserRepository.globalSearch(clean, storages, sort, _showHidden.value)
-        if (_isGlobalSearchActive.value && _globalSearchQuery.value.trim() == clean) {
-            _searchGroups.value = results
-        }
-        _isGlobalSearching.value = false
     }
 
     private fun clearGlobalSearchInternal() {
@@ -653,47 +685,27 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         openStorage(storage)
     }
 
-    fun openPinnedFavorite(favorite: PinnedFavorite, onOpenFile: (BrowserEntry) -> Unit) {
+    fun openPinnedFavorite(favorite: PinnedFavorite) {
         val storage = uiState.value.browser.storages.firstOrNull { it.id == favorite.storageId }
         if (storage == null) {
             _statusMessage.value = "Storage unavailable"
             return
         }
-        if (favorite.isDirectory) {
-            if (storage.kind == StorageKind.SAF_TREE) {
-                val trail = if (favorite.relativePath.isBlank()) {
-                    emptyList()
-                } else {
-                    listOf(favorite.relativePath to favorite.label)
-                }
-                openStorage(storage, favorite.relativePath, trail)
+        if (storage.kind == StorageKind.SAF_TREE) {
+            val trail = if (favorite.relativePath.isBlank()) {
+                emptyList()
             } else {
-                val rel = if (storage.kind == StorageKind.REMOTE) {
-                    favorite.relativePath.trim('/')
-                } else {
-                    val rootPrefix = storage.rootPath.trimEnd('/')
-                    favorite.relativePath.removePrefix(rootPrefix).trim('/')
-                }
-                openStorage(storage, rel)
+                listOf(favorite.relativePath to favorite.label)
             }
+            openStorage(storage, favorite.relativePath, trail)
         } else {
-            val entry = BrowserEntry(
-                id = favorite.id,
-                name = favorite.label,
-                path = favorite.relativePath,
-                isDirectory = false,
-                sizeBytes = 0L,
-                createdAtMs = 0L,
-                lastModifiedMs = 0L,
-                lastAccessedMs = 0L,
-                mimeType = favorite.mimeType,
-                extension = favorite.extension,
-                storageId = favorite.storageId,
-                storageKind = favorite.storageKind,
-                remoteId = favorite.remoteId,
-                treeUri = favorite.treeUri ?: storage.treeUri
-            )
-            onOpenFile(entry)
+            val rel = if (storage.kind == StorageKind.REMOTE) {
+                favorite.relativePath.trim('/')
+            } else {
+                val rootPrefix = storage.rootPath.trimEnd('/')
+                favorite.relativePath.removePrefix(rootPrefix).trim('/')
+            }
+            openStorage(storage, rel)
         }
     }
 
@@ -870,7 +882,6 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                         storageId = loc.storage.id,
                         storageKind = loc.storage.kind,
                         relativePath = pathKey,
-                        isDirectory = true,
                         remoteId = loc.storage.remoteId,
                         treeUri = loc.storage.treeUri
                     )
@@ -882,6 +893,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavoriteForEntry(entry: BrowserEntry) {
+        if (!entry.isDirectory) return
         viewModelScope.launch {
             val fav = PinnedFavorite(
                 id = "fav:${entry.storageId}:${entry.path.trim('/')}",
@@ -889,11 +901,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 storageId = entry.storageId,
                 storageKind = entry.storageKind,
                 relativePath = entry.path,
-                isDirectory = entry.isDirectory,
                 remoteId = entry.remoteId,
-                treeUri = entry.treeUri,
-                mimeType = entry.mimeType,
-                extension = entry.extension
+                treeUri = entry.treeUri
             )
             val added = preferences.togglePinnedFavorite(fav)
             _selectedIds.value = emptySet()
@@ -1290,6 +1299,44 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 onFailure = { _statusMessage.value = it.message ?: "Unable to share" }
             )
         }
+    }
+
+    fun zipAndShareEntries(entries: List<BrowserEntry>, onShareReady: (Intent) -> Unit) {
+        if (entries.isEmpty()) return
+        zipAndShareJob?.cancel()
+        zipAndShareJob = viewModelScope.launch {
+            _zipAndShareProgress.value = ZipAndShareProgress(
+                completed = 0,
+                total = entries.size.coerceAtLeast(1)
+            )
+            val res = try {
+                fileBrowserRepository.prepareZipShareUri(entries) { completed, total ->
+                    _zipAndShareProgress.value = ZipAndShareProgress(
+                        completed = completed,
+                        total = total
+                    )
+                }
+            } finally {
+                _zipAndShareProgress.value = null
+            }
+            res.fold(
+                onSuccess = { zipUri ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, zipUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    onShareReady(Intent.createChooser(intent, null))
+                },
+                onFailure = { _statusMessage.value = it.message ?: "Unable to zip and share" }
+            )
+        }
+    }
+
+    fun cancelZipAndShare() {
+        zipAndShareJob?.cancel()
+        zipAndShareJob = null
+        _zipAndShareProgress.value = null
     }
 
     fun openSingleFile(entry: BrowserEntry, onIntentReady: (Intent) -> Unit) {

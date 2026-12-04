@@ -216,6 +216,7 @@ class GoogleDriveApiClient(
         val rootObj = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
         val filesArray = rootObj.optJSONArray("files") ?: return emptyList()
         val results = mutableListOf<RemoteFileItem>()
+        val usedPaths = HashSet<String>()
         for (i in 0 until filesArray.length()) {
             val obj = filesArray.optJSONObject(i) ?: continue
             val fileId = obj.optString("id").trim()
@@ -232,9 +233,16 @@ class GoogleDriveApiClient(
 
             val parentId = obj.optJSONArray("parents")?.optString(0)?.trim().orEmpty()
             val knownParentPath = idToPath[parentId]
-            val relPath = when {
+            val candidateRelPath = when {
                 !knownParentPath.isNullOrBlank() -> "$knownParentPath/$name"
                 else -> idToPath[effectiveId] ?: idToPath[fileId] ?: name
+            }
+            val relPath = if (usedPaths.add(candidateRelPath)) {
+                candidateRelPath
+            } else {
+                val disambiguated = "$candidateRelPath (${effectiveId.take(6)})"
+                usedPaths.add(disambiguated)
+                disambiguated
             }
 
             idMap[relPath] = effectiveId

@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
@@ -43,10 +42,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.files.FileBrowserRepository
 import com.example.files.ThumbnailManager
 import com.example.model.BrowserEntry
@@ -64,7 +65,7 @@ fun shortcutIcon(shortcut: ShortcutType): ImageVector = when (shortcut) {
     ShortcutType.IMAGES -> Icons.Rounded.Image
     ShortcutType.VIDEOS -> Icons.Rounded.Movie
     ShortcutType.AUDIO -> Icons.Rounded.AudioFile
-    ShortcutType.ARCHIVES -> Icons.Rounded.Archive
+    ShortcutType.ARCHIVES -> ImageVector.vectorResource(R.drawable.folder_zip_24)
     ShortcutType.RECENT -> Icons.Rounded.History
 }
 

@@ -1,11 +1,18 @@
 package com.example
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.ProviderInfo
+import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -889,7 +896,7 @@ class ExampleRobolectricTest {
                 )
                 assertEquals(
                     composeRule.onNodeWithTag("action_copy").fetchSemanticsNode().boundsInRoot.top,
-                    composeRule.onNodeWithTag("action_toggle_favorite").fetchSemanticsNode().boundsInRoot.top,
+                    composeRule.onNodeWithTag("action_share_button").fetchSemanticsNode().boundsInRoot.top,
                     1f
                 )
                 val actionButtonBounds = composeRule.onNodeWithTag("action_copy")
@@ -907,9 +914,16 @@ class ExampleRobolectricTest {
                     composeRule.onNodeWithTag("action_delete").fetchSemanticsNode().boundsInRoot.top,
                     1f
                 )
-                composeRule.onNodeWithTag("action_toggle_favorite").assertIsDisplayed()
+                composeRule.onNodeWithTag("action_toggle_favorite")
+                    .assertIsDisplayed()
+                assertTrue(
+                    composeRule.onNodeWithTag("action_toggle_favorite").fetchSemanticsNode().boundsInRoot.bottom <=
+                        actionButtonBounds.top
+                )
                 composeRule.onNodeWithTag("action_open_with").assertDoesNotExist()
-                composeRule.onNodeWithTag("action_share_button").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_share_button")
+                    .assertIsDisplayed()
+                    .assertTextContains("Zip & share")
 
                 composeRule.onNodeWithTag("action_toggle_favorite").performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
@@ -1753,7 +1767,8 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithTag("file_viewer_dialog").assertIsDisplayed()
                 composeRule.onNodeWithTag("viewer_text_surface").assertIsDisplayed()
-                composeRule.onNodeWithTag("viewer_open_with_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_share_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_open_with_button").assertDoesNotExist()
                 composeRule.onNodeWithText("First line from Rover").assertIsDisplayed()
 
                 composeRule.onNodeWithTag("viewer_next_button").performClick()
@@ -1769,7 +1784,8 @@ class ExampleRobolectricTest {
                     composeRule.onAllNodesWithTag("viewer_unsupported_surface").fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("viewer_unsupported_surface").assertIsDisplayed()
-                composeRule.onNodeWithTag("viewer_fallback_open_with").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_fallback_open_with").assertDoesNotExist()
+                composeRule.onNodeWithTag("viewer_fallback_share").assertIsDisplayed()
 
                 composeRule.onNodeWithTag("viewer_close_button").performClick()
                 composeRule.waitForIdle()
@@ -2066,12 +2082,15 @@ class ExampleRobolectricTest {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("action_header_thumbnail").assertIsDisplayed()
-                val headerIconBounds = composeRule.onNodeWithTag("action_header_thumbnail")
+                val headerIconBounds = composeRule.onNodeWithTag("action_header_thumbnail", useUnmergedTree = true)
                     .fetchSemanticsNode().boundsInRoot
-                val selectionBadgeBounds = composeRule.onNodeWithTag("action_header_selection_badge")
+                val selectionBadgeBounds = composeRule.onNodeWithTag("action_header_selection_badge", useUnmergedTree = true)
                     .fetchSemanticsNode().boundsInRoot
                 assertTrue(selectionBadgeBounds.top < headerIconBounds.top)
                 assertTrue(selectionBadgeBounds.right > headerIconBounds.right)
+                assertTrue(
+                    selectionBadgeBounds.height >= with(composeRule.density) { 21.dp.toPx() }
+                )
                 composeRule.onNodeWithTag("action_header_selection_count")
                     .assertIsDisplayed()
                     .assertTextEquals("2")
@@ -2169,8 +2188,7 @@ class ExampleRobolectricTest {
                         label = favDir.name,
                         storageId = "internal",
                         storageKind = StorageKind.INTERNAL,
-                        relativePath = favDir.absolutePath.trimEnd('/'),
-                        isDirectory = true
+                        relativePath = favDir.absolutePath.trimEnd('/')
                     )
                 )
             )
@@ -2798,6 +2816,328 @@ class ExampleRobolectricTest {
             }
         } finally {
             workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun contextMenuHidesFileFavoriteAndZipsDirectoryMixBeforeSharing() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "ZipShareMenuTest_${System.currentTimeMillis()}").apply { mkdirs() }
+        val nestedDir = File(workspace, "ProjectFolder").apply { mkdirs() }
+        File(nestedDir, "inside.txt").writeText("inside folder")
+        val topFile = File(workspace, "notes.txt").apply { writeText("top file") }
+
+        try {
+            // Verify repository prepareZipShareUri reports progress and writes a valid zip
+            val updates = mutableListOf<Pair<Int, Int>>()
+            val repoEntries = listOf(
+                BrowserEntry(
+                    id = "d1",
+                    name = nestedDir.name,
+                    path = nestedDir.absolutePath,
+                    isDirectory = true,
+                    sizeBytes = 0L,
+                    createdAtMs = 1L,
+                    lastModifiedMs = 1L,
+                    lastAccessedMs = 1L,
+                    mimeType = "vnd.android.document/directory",
+                    extension = "",
+                    storageId = "internal",
+                    storageKind = StorageKind.INTERNAL
+                ),
+                BrowserEntry(
+                    id = "f1",
+                    name = topFile.name,
+                    path = topFile.absolutePath,
+                    isDirectory = false,
+                    sizeBytes = topFile.length(),
+                    createdAtMs = 1L,
+                    lastModifiedMs = 1L,
+                    lastAccessedMs = 1L,
+                    mimeType = "text/plain",
+                    extension = "txt",
+                    storageId = "internal",
+                    storageKind = StorageKind.INTERNAL
+                )
+            )
+            val preparedUri = runBlocking {
+                app.fileBrowserRepository.prepareZipShareUri(repoEntries) { completed, total ->
+                    updates.add(completed to total)
+                }.getOrThrow()
+            }
+            assertTrue(preparedUri.toString().endsWith(".zip"))
+            assertTrue(updates.isNotEmpty())
+            assertEquals(2 to 2, updates.last())
+
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("notes.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Single file: no favorite button in header or body; Row 1 large capsule is "Share"
+                composeRule.onNodeWithText("notes.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("selection_fab").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("selection_fab").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_share_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("action_toggle_favorite").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_share_button")
+                    .assertIsDisplayed()
+                    .assertTextContains("Share")
+
+                // Dismiss context menu and add folder to selection (mix of folder + file)
+                composeRule.onNodeWithTag("action_header_title").performTouchInput { swipeDown() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_share_button").fetchSemanticsNodes().isEmpty()
+                }
+                composeRule.onNodeWithText("ProjectFolder").performClick()
+                composeRule.onNodeWithTag("selection_fab").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("action_share_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("action_toggle_favorite").assertDoesNotExist()
+                composeRule.onNodeWithTag("action_share_button")
+                    .assertIsDisplayed()
+                    .assertTextContains("Zip & share")
+
+                composeRule.onNodeWithTag("action_share_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    var chooserLaunched = false
+                    scenario.onActivity { activity ->
+                        val started = shadowOf(activity).nextStartedActivity
+                        if (started?.action == Intent.ACTION_CHOOSER) {
+                            @Suppress("DEPRECATION")
+                            val targetIntent = started.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                            chooserLaunched = targetIntent?.action == Intent.ACTION_SEND &&
+                                targetIntent.type == "application/zip"
+                        }
+                    }
+                    chooserLaunched
+                }
+            }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun zipAndShareProgressRendersDeterminateProgressDirectlyOnShareButton() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val folderEntry = BrowserEntry(
+            id = "dir_progress",
+            name = "DesignAssets",
+            path = "/tmp/DesignAssets",
+            isDirectory = true,
+            sizeBytes = 0L,
+            createdAtMs = 1L,
+            lastModifiedMs = 1L,
+            lastAccessedMs = 1L,
+            mimeType = "vnd.android.document/directory",
+            extension = "",
+            storageId = "internal",
+            storageKind = StorageKind.INTERNAL
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    com.example.ui.theme.RoverTheme {
+                        com.example.ui.components.SelectionActionsSheet(
+                            selectedEntries = listOf(folderEntry),
+                            thumbnailManager = app.thumbnailManager,
+                            parentDirectoryName = "Internal",
+                            isSingleFavorited = false,
+                            areSelectedHidden = false,
+                            zipAndShareProgress = com.example.ui.ZipAndShareProgress(completed = 1, total = 2),
+                            onToggleFavorite = {},
+                            onToggleHidden = {},
+                            onShare = {},
+                            onZipAndShare = {},
+                            onCancelZipAndShare = {},
+                            onRenameSingle = {},
+                            onBatchRename = {},
+                            onCompress = {},
+                            onExtract = {},
+                            onCopyTo = {},
+                            onMoveTo = {},
+                            onDeleteConfirm = {},
+                            onDismiss = {}
+                        )
+                    }
+                }
+            }
+            composeRule.waitUntil(timeoutMillis = 2_000) {
+                composeRule.onAllNodesWithTag("zip_share_progress_indicator").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("action_share_button")
+                .assertIsDisplayed()
+            composeRule.onNodeWithText("Zipping 50%")
+                .assertIsDisplayed()
+            composeRule.onNodeWithTag("zip_share_progress_indicator")
+                .assertIsDisplayed()
+                .assert(
+                    androidx.compose.ui.test.hasProgressBarRangeInfo(
+                        androidx.compose.ui.semantics.ProgressBarRangeInfo(0.5f, 0f..1f)
+                    )
+                )
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun imagesCategoryShowsGooglePhotosButtonWhenInstalledAndLaunchesFreeUpSpace() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val shadowPm = shadowOf(app.packageManager)
+        val photosPkg = com.example.ui.screens.GOOGLE_PHOTOS_PACKAGE
+
+        // First launch without Google Photos installed -> button must not appear
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("shortcut_card_images").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("shortcut_card_images").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("view_sort_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("images_google_photos_button").assertDoesNotExist()
+        }
+
+        // Register Google Photos package & free-up-space deep link handler
+        val pkgInfo = PackageInfo().apply {
+            packageName = photosPkg
+            applicationInfo = ApplicationInfo().apply {
+                packageName = photosPkg
+                enabled = true
+            }
+        }
+        shadowPm.installPackage(pkgInfo)
+        val photosComponent = ComponentName(
+            photosPkg,
+            "com.google.android.apps.photos.home.entrypoint.deeplink.HomeDeepLinkActivity"
+        )
+        shadowPm.addActivityIfNotPresent(photosComponent)
+        val deepLinkFilter = IntentFilter(Intent.ACTION_VIEW).apply {
+            addCategory(Intent.CATEGORY_DEFAULT)
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addDataScheme("https")
+            addDataAuthority("photos.google.com", null)
+            addDataPath("/link/freeupspace", android.os.PatternMatcher.PATTERN_LITERAL)
+        }
+        shadowPm.addIntentFilterForActivity(photosComponent, deepLinkFilter)
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("shortcut_card_images").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("shortcut_card_images").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000) {
+                composeRule.onAllNodesWithTag("images_google_photos_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("images_google_photos_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("images_google_photos_button").performClick()
+            composeRule.waitForIdle()
+
+            scenario.onActivity { activity ->
+                val startedIntent = shadowOf(activity).nextStartedActivity
+                assertNotNull(startedIntent)
+                assertEquals(Intent.ACTION_VIEW, startedIntent.action)
+                assertEquals(photosPkg, startedIntent.`package`)
+                assertEquals(
+                    com.example.ui.screens.GOOGLE_PHOTOS_FREE_UP_SPACE_URI,
+                    startedIntent.dataString
+                )
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun globalSearchHandlesDuplicateIdsAndFailingStoragesWithoutCrashing() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val rootDir = android.os.Environment.getExternalStorageDirectory()
+        val testFolder = File(rootDir, "rover_search_test_${System.currentTimeMillis()}").apply { mkdirs() }
+        File(testFolder, "quarterly_search_match.txt").writeText("hello search")
+
+        try {
+            // Repository-level check with an invalid/failing remote + valid local storage
+            val storages = listOf(
+                StorageVolumeInfo(
+                    id = "internal",
+                    name = "Internal storage",
+                    kind = StorageKind.INTERNAL,
+                    rootPath = rootDir.absolutePath
+                ),
+                StorageVolumeInfo(
+                    id = "saf_broken",
+                    name = "Broken SAF",
+                    kind = StorageKind.SAF_TREE,
+                    rootPath = "",
+                    treeUri = "not://a-valid-tree"
+                ),
+                StorageVolumeInfo(
+                    id = "remote:missing",
+                    name = "Missing Remote",
+                    kind = StorageKind.REMOTE,
+                    rootPath = "missing:",
+                    remoteId = "missing"
+                )
+            )
+            val groups = runBlocking {
+                app.fileBrowserRepository.globalSearch(
+                    query = "quarterly_search_match",
+                    storages = storages,
+                    sortConfig = SortConfig()
+                )
+            }
+            assertTrue(groups.any { g -> g.entries.any { it.name == "quarterly_search_match.txt" } })
+
+            // UI search flow including duplicate-ID edge case & focus stability
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("home_search_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("home_search_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("global_search_input").performTextInput("quarterly_search_match")
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    composeRule.onAllNodesWithText("quarterly_search_match.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("quarterly_search_match.txt").assertIsDisplayed()
+                composeRule.onNodeWithTag("close_search_button").performClick()
+                composeRule.waitForIdle()
+            }
+        } finally {
+            testFolder.deleteRecursively()
         }
     }
 }

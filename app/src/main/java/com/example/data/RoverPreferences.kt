@@ -149,11 +149,8 @@ class RoverPreferences(private val context: Context) {
                 put("storageId", fav.storageId)
                 put("storageKind", fav.storageKind.name)
                 put("relativePath", fav.relativePath)
-                put("isDirectory", fav.isDirectory)
                 put("remoteId", fav.remoteId ?: "")
                 put("treeUri", fav.treeUri ?: "")
-                put("mimeType", fav.mimeType)
-                put("extension", fav.extension)
             }
             arr.put(obj)
         }
@@ -167,6 +164,7 @@ class RoverPreferences(private val context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
+                    if (obj.has("isDirectory") && !obj.optBoolean("isDirectory", true)) continue
                     val kindName = obj.optString("storageKind", StorageKind.INTERNAL.name)
                     val kind = runCatching { StorageKind.valueOf(kindName) }.getOrDefault(StorageKind.INTERNAL)
                     add(
@@ -176,11 +174,8 @@ class RoverPreferences(private val context: Context) {
                             storageId = obj.optString("storageId"),
                             storageKind = kind,
                             relativePath = obj.optString("relativePath"),
-                            isDirectory = obj.optBoolean("isDirectory", true),
                             remoteId = obj.optString("remoteId").takeIf { it.isNotBlank() },
-                            treeUri = obj.optString("treeUri").takeIf { it.isNotBlank() },
-                            mimeType = obj.optString("mimeType"),
-                            extension = obj.optString("extension")
+                            treeUri = obj.optString("treeUri").takeIf { it.isNotBlank() }
                         )
                     )
                 }

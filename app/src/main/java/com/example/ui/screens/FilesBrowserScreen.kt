@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -126,9 +132,11 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -184,6 +192,59 @@ import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.yield
+
+internal const val GOOGLE_PHOTOS_PACKAGE = "com.google.android.apps.photos"
+internal const val GOOGLE_PHOTOS_FREE_UP_SPACE_URI = "https://photos.google.com/link/freeupspace"
+
+internal fun isGooglePhotosInstalled(context: Context): Boolean {
+    return runCatching {
+        val pm = context.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(GOOGLE_PHOTOS_PACKAGE, PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(GOOGLE_PHOTOS_PACKAGE, 0)
+        }
+        true
+    }.getOrDefault(false)
+}
+
+internal fun launchGooglePhotosFreeUpSpace(context: Context): Boolean {
+    val pm = context.packageManager
+    val candidates = listOfNotNull(
+        Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_PHOTOS_FREE_UP_SPACE_URI)).apply {
+            setPackage(GOOGLE_PHOTOS_PACKAGE)
+        },
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://photos.google.com/freeupspace")).apply {
+            setPackage(GOOGLE_PHOTOS_PACKAGE)
+        },
+        Intent().apply {
+            setClassName(
+                GOOGLE_PHOTOS_PACKAGE,
+                "com.google.android.apps.photos.home.entrypoint.deeplink.HomeDeepLinkActivity"
+            )
+            data = Uri.parse(GOOGLE_PHOTOS_FREE_UP_SPACE_URI)
+        },
+        pm.getLaunchIntentForPackage(GOOGLE_PHOTOS_PACKAGE)
+    )
+
+    for (intent in candidates) {
+        if (context !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val resolved = runCatching { pm.resolveActivity(intent, 0) != null }.getOrDefault(false)
+        if (resolved && runCatching { context.startActivity(intent) }.isSuccess) {
+            return true
+        }
+    }
+    for (intent in candidates) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) {
+            return true
+        }
+    }
+    return false
+}
 
 private data class BreadcrumbTreeNode(
     val name: String,
@@ -196,18 +257,20 @@ private sealed interface SearchDisplayItem {
     val stableKey: String
 
     data class GroupHeader(
+        val groupIndex: Int,
         val storage: StorageVolumeInfo,
         val count: Int
     ) : SearchDisplayItem {
-        override val stableKey: String = "hdr:${storage.id}"
+        override val stableKey: String = "hdr:$groupIndex:${storage.id}"
     }
 
     data class ResultEntry(
+        val groupIndex: Int,
         val storageId: String,
         val entry: BrowserEntry,
         val entryIndex: Int
     ) : SearchDisplayItem {
-        override val stableKey: String = "res:$storageId:${entry.id}"
+        override val stableKey: String = "res:$groupIndex:$storageId:$entryIndex:${entry.id}"
     }
 }
 
@@ -269,6 +332,8 @@ fun FilesBrowserScreen(
     onExtractArchive: (BrowserEntry) -> Unit,
     onTransferEntries: (List<BrowserEntry>, BrowserLocation.Directory, Boolean) -> Unit,
     onShareEntries: (List<BrowserEntry>) -> Unit,
+    onZipAndShareEntries: (List<BrowserEntry>, onCompleted: () -> Unit) -> Unit = { _, _ -> },
+    onCancelZipAndShare: () -> Unit = {},
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onOpenRemotesClick: () -> Unit,
     onToggleSearchActive: (Boolean) -> Unit,
@@ -282,6 +347,7 @@ fun FilesBrowserScreen(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val context = LocalContext.current
     val drawerState = state.drawerState
     val isHome = state.location is BrowserLocation.Home
     val isAtPinnedInternalRoot = drawerState.isDrawerPinnedNextToFiles &&
@@ -690,6 +756,22 @@ fun FilesBrowserScreen(
                                     )
                                 }
                             } else if (!isHome) {
+                                val showGooglePhotosAction = remember(state.location) {
+                                    state.location == BrowserLocation.Category(ShortcutType.IMAGES) &&
+                                        isGooglePhotosInstalled(context)
+                                }
+                                if (showGooglePhotosAction) {
+                                    IconButton(
+                                        onClick = { launchGooglePhotosFreeUpSpace(context) },
+                                        modifier = Modifier.testTag("images_google_photos_button")
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_provider_google_photos),
+                                            contentDescription = "Free up space with Google Photos",
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = { showSortSheet = true },
                                     modifier = Modifier.testTag("view_sort_button")
@@ -1120,9 +1202,17 @@ fun FilesBrowserScreen(
             parentDirectoryName = selectionParentDirectoryName(state.location, activeActionEntries),
             isSingleFavorited = single?.let { state.isEntryFavorited(it) } == true,
             areSelectedHidden = activeActionEntries.all { state.isEntryHidden(it) },
+            zipAndShareProgress = state.zipAndShareProgress,
             onToggleFavorite = { single?.let(onToggleEntryFavorite) },
             onToggleHidden = { onToggleEntriesHidden(activeActionEntries) },
             onShare = { onShareEntries(activeActionEntries) },
+            onZipAndShare = {
+                onZipAndShareEntries(activeActionEntries) {
+                    showActionsSheet = false
+                    breadcrumbActionTarget = null
+                }
+            },
+            onCancelZipAndShare = onCancelZipAndShare,
             onRenameSingle = { newName -> single?.let { onRenameEntry(it, newName) } },
             onBatchRename = { showBatchRenameSheet = true },
             onCompress = { compressTargets = activeActionEntries },
@@ -1213,7 +1303,8 @@ private fun InlineSearchInput(
 ) {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+        yield()
+        runCatching { focusRequester.requestFocus() }
     }
     BasicTextField(
         value = query,
@@ -1460,7 +1551,7 @@ private fun HomeNavigationContent(
                     currentLocation.storage.id == fav.storageId &&
                     currentLocation.relativePath.trim('/') == fav.relativePath.trim('/')
                 val dropDest = remember(fav, storages, isDrawerContainer) {
-                    if (isDrawerContainer && fav.isDirectory) {
+                    if (isDrawerContainer) {
                         resolveDirectoryForPinnedFavorite(fav, storages)
                     } else {
                         null
@@ -1480,7 +1571,7 @@ private fun HomeNavigationContent(
                     dropTarget != null &&
                     dragController?.hoveredTarget?.key == dropTarget.key
                 HomeSectionCard(
-                    icon = if (fav.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Star,
+                    icon = Icons.Rounded.Folder,
                     label = fav.label,
                     isActive = isActive,
                     isDragDropHovered = isDropHovered,
@@ -2053,10 +2144,10 @@ private fun SearchResultsView(
     val displayItems = remember(groups) {
         buildList {
             var idx = 0
-            groups.forEach { group ->
-                add(SearchDisplayItem.GroupHeader(group.storage, group.entries.size))
+            groups.forEachIndexed { groupIdx, group ->
+                add(SearchDisplayItem.GroupHeader(groupIdx, group.storage, group.entries.size))
                 group.entries.forEach { entry ->
-                    add(SearchDisplayItem.ResultEntry(group.storage.id, entry, idx++))
+                    add(SearchDisplayItem.ResultEntry(groupIdx, group.storage.id, entry, idx++))
                 }
             }
         }

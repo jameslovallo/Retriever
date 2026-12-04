@@ -160,32 +160,37 @@ class LocalStorageEngine(
             if (depth > 12 || matches.size >= limit) return
             val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
             if (!visited.add(canon)) return
-            if (dir != root && (File(dir, ".nomedia").exists() || (!showHidden && isHiddenOrSystemEntry(dir.name, dir.isHidden)))) {
-                return
-            }
+            val skipDir = runCatching {
+                dir != root && (File(dir, ".nomedia").exists() || (!showHidden && isHiddenOrSystemEntry(dir.name, dir.isHidden)))
+            }.getOrDefault(true)
+            if (skipDir) return
             if (relPrefix.equals("Android/data", ignoreCase = true) ||
                 relPrefix.equals("Android/obb", ignoreCase = true)
             ) {
                 return
             }
 
-            val children = dir.listFiles() ?: return
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
             for (child in children) {
                 if (matches.size >= limit) break
-                if (child.name == ".nomedia" || (!showHidden && isHiddenOrSystemEntry(child.name, child.isHidden))) {
+                val childName = runCatching { child.name }.getOrNull() ?: continue
+                val childHidden = runCatching { child.isHidden }.getOrDefault(false)
+                if (childName == ".nomedia" || (!showHidden && isHiddenOrSystemEntry(childName, childHidden))) {
                     continue
                 }
-                val childRel = if (relPrefix.isEmpty()) child.name else "$relPrefix/${child.name}"
-                if (child.name.contains(cleanQuery, ignoreCase = true)) {
-                    matches.add(fileToEntry(file = child, relPath = childRel, storage = storage))
+                val childRel = if (relPrefix.isEmpty()) childName else "$relPrefix/$childName"
+                if (childName.contains(cleanQuery, ignoreCase = true)) {
+                    runCatching { fileToEntry(file = child, relPath = childRel, storage = storage) }
+                        .getOrNull()
+                        ?.let { matches.add(it) }
                 }
-                if (child.isDirectory) {
+                if (runCatching { child.isDirectory }.getOrDefault(false)) {
                     walk(child, childRel, depth + 1)
                 }
             }
         }
 
-        walk(root, "", 0)
+        runCatching { walk(root, "", 0) }
         return matches
     }
 

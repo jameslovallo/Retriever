@@ -1,22 +1,33 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -33,6 +44,10 @@ fun ModalActionButton(
     contentDescription: String? = label,
     modifier: Modifier = Modifier,
     destructive: Boolean = false,
+    enabled: Boolean = true,
+    isInProgress: Boolean = false,
+    progressFraction: Float? = null,
+    progressTestTag: String? = null,
     shape: Shape = CircleShape,
     testTag: String? = null,
     onClick: () -> Unit
@@ -50,11 +65,72 @@ fun ModalActionButton(
             }
         )
 
+    if (isInProgress) {
+        val animatedFraction by animateFloatAsState(
+            targetValue = (progressFraction ?: 0f).coerceIn(0f, 1f),
+            label = "modal_action_button_progress"
+        )
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = buttonModifier.clip(shape)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (progressFraction != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animatedFraction)
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    val indicatorModifier = Modifier
+                        .size(18.dp)
+                        .then(progressTestTag?.let { Modifier.testTag(it) } ?: Modifier)
+                    if (progressFraction != null) {
+                        CircularProgressIndicator(
+                            progress = { animatedFraction },
+                            modifier = indicatorModifier,
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = indicatorModifier,
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (label != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val horizontalPadding = if (label == null) 12.dp else 18.dp
 
     if (destructive) {
         Button(
             onClick = onClick,
+            enabled = enabled,
             modifier = buttonModifier,
             shape = shape,
             contentPadding = PaddingValues(horizontal = horizontalPadding),
@@ -72,6 +148,7 @@ fun ModalActionButton(
     } else {
         FilledTonalButton(
             onClick = onClick,
+            enabled = enabled,
             modifier = buttonModifier,
             shape = shape,
             contentPadding = PaddingValues(horizontal = horizontalPadding),
