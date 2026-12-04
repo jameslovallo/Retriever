@@ -297,13 +297,14 @@ fun SelectionActionsSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ModalActionButton(
                     icon = Icons.Rounded.ContentCopy,
                     label = null,
                     contentDescription = "Copy",
                     enabled = !isZipSharing,
+                    connectedPosition = ConnectedButtonPosition.START,
                     testTag = "action_copy",
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -316,6 +317,7 @@ fun SelectionActionsSheet(
                     label = null,
                     contentDescription = "Move",
                     enabled = !isZipSharing,
+                    connectedPosition = ConnectedButtonPosition.MIDDLE,
                     testTag = "action_move",
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -342,9 +344,11 @@ fun SelectionActionsSheet(
                 ModalActionButton(
                     icon = if (needsZipToShare) zipActionIcon else Icons.Rounded.Share,
                     label = shareLabel,
+                    prominent = true,
                     isInProgress = isZipSharing,
                     progressFraction = shareFraction,
                     progressTestTag = "zip_share_progress_indicator",
+                    connectedPosition = ConnectedButtonPosition.END,
                     testTag = "action_share_button",
                     modifier = Modifier.weight(2f),
                     onClick = {
@@ -371,13 +375,14 @@ fun SelectionActionsSheet(
                     PendingBottomConfirmation.NONE -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             ModalActionButton(
                                 icon = zipActionIcon,
                                 label = null,
                                 contentDescription = "Archive",
                                 enabled = !isZipSharing,
+                                connectedPosition = ConnectedButtonPosition.START,
                                 testTag = "action_compress",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
@@ -390,6 +395,7 @@ fun SelectionActionsSheet(
                                 label = null,
                                 contentDescription = if (areSelectedHidden) "Show" else "Hide",
                                 enabled = !isZipSharing,
+                                connectedPosition = ConnectedButtonPosition.MIDDLE,
                                 testTag = "action_toggle_hidden",
                                 modifier = Modifier.weight(1f),
                                 onClick = { pendingConfirmation = PendingBottomConfirmation.HIDE }
@@ -399,6 +405,7 @@ fun SelectionActionsSheet(
                                 label = "Delete",
                                 destructive = true,
                                 enabled = !isZipSharing,
+                                connectedPosition = ConnectedButtonPosition.END,
                                 testTag = "action_delete",
                                 modifier = Modifier.weight(2f),
                                 onClick = { pendingConfirmation = PendingBottomConfirmation.DELETE }

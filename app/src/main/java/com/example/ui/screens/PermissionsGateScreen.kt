@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.widget.ImageView
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,13 +29,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,11 +59,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.ui.theme.RoverExpressiveMotion
 
 @Composable
 fun PermissionsGateScreen(
@@ -108,22 +116,36 @@ fun PermissionsGateScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                AndroidView(
-                    factory = { viewContext ->
-                        ImageView(viewContext).apply {
-                            setImageResource(R.mipmap.ic_launcher)
-                            contentDescription = viewContext.getString(R.string.app_name)
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                        }
-                    },
-                    modifier = Modifier
-                        .size(80.dp)
-                        .testTag("permissions_app_icon")
-                )
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.size(96.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        AndroidView(
+                            factory = { viewContext ->
+                                ImageView(viewContext).apply {
+                                    setImageResource(R.mipmap.ic_launcher)
+                                    contentDescription = viewContext.getString(R.string.app_name)
+                                    scaleType = ImageView.ScaleType.FIT_CENTER
+                                }
+                            },
+                            modifier = Modifier
+                                .size(76.dp)
+                                .testTag("permissions_app_icon")
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(22.dp))
                 Text(
                     text = stringResource(R.string.permissions_title),
                     style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
@@ -172,11 +194,14 @@ fun PermissionsGateScreen(
                     enabled = storageGranted,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(58.dp)
                         .testTag("permissions_continue_button"),
-                    shape = RoundedCornerShape(18.dp)
+                    shape = CircleShape
                 ) {
-                    Text(stringResource(R.string.permissions_grant_cta))
+                    Text(
+                        text = stringResource(R.string.permissions_grant_cta),
+                        style = MaterialTheme.typography.titleMedium
+                    )
                 }
 
                 if (showSettingsFallback) {
@@ -190,9 +215,9 @@ fun PermissionsGateScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(52.dp)
                             .testTag("open_settings_button"),
-                        shape = RoundedCornerShape(18.dp)
+                        shape = CircleShape
                     ) {
                         Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
@@ -214,6 +239,15 @@ private fun PermissionRowCard(
     onRequest: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val cardContainer by animateColorAsState(
+        targetValue = if (isGranted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = RoverExpressiveMotion.effectsSpring(),
+        label = "permission_card_bg"
+    )
     ElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -223,7 +257,8 @@ private fun PermissionRowCard(
                 indication = null,
                 onClick = onRequest
             ),
-        shape = RoundedCornerShape(22.dp)
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = cardContainer)
     ) {
         Row(
             modifier = Modifier
@@ -238,8 +273,8 @@ private fun PermissionRowCard(
                 } else {
                     MaterialTheme.colorScheme.secondaryContainer
                 },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.size(44.dp)
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.size(46.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -255,11 +290,42 @@ private fun PermissionRowCard(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isGranted) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Granted",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = description,

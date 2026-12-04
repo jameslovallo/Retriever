@@ -148,12 +148,13 @@ fun VolumeManageSheet(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ModalActionButton(
                             icon = Icons.Rounded.Sync,
                             label = null,
                             contentDescription = "Sync",
+                            connectedPosition = ConnectedButtonPosition.START,
                             testTag = "manage_sync",
                             modifier = Modifier.weight(1f),
                             onClick = { onSyncNow(volume) }
@@ -162,6 +163,7 @@ fun VolumeManageSheet(
                             icon = Icons.Rounded.PersonAdd,
                             label = null,
                             contentDescription = "Add second account",
+                            connectedPosition = ConnectedButtonPosition.MIDDLE,
                             testTag = "manage_add_second_account",
                             modifier = Modifier.weight(1f),
                             onClick = { onAddSecondAccount(volume) }
@@ -170,6 +172,7 @@ fun VolumeManageSheet(
                             icon = Icons.Rounded.DeleteOutline,
                             label = "Remove Mounted Volume",
                             destructive = true,
+                            connectedPosition = ConnectedButtonPosition.END,
                             testTag = "manage_remove_volume",
                             modifier = Modifier.weight(2f),
                             onClick = { confirmDelete = true }

@@ -7,6 +7,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -52,8 +55,8 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import com.example.ui.theme.RoverExpressiveMotion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -197,13 +201,22 @@ fun FileViewerDialog(
         }
 
         val containerBg = if (isDarkTheater) Color(0xFF0E1014) else MaterialTheme.colorScheme.background
-        val barBg = if (isDarkTheater) {
-            Color(0xFF14171D).copy(alpha = 0.92f)
+        val barBg = MaterialTheme.colorScheme.surfaceContainer
+        val barContent = MaterialTheme.colorScheme.onSurface
+        val barSub = MaterialTheme.colorScheme.onSurfaceVariant
+        val countText = if (state.items.size > 1) {
+            "${state.currentIndex + 1} / ${state.items.size}"
         } else {
-            MaterialTheme.colorScheme.surfaceContainer
+            ""
         }
-        val barContent = if (isDarkTheater) Color.White else MaterialTheme.colorScheme.onSurface
-        val barSub = if (isDarkTheater) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
+        val sizeText = if (currentEntry.sizeBytes > 0L) {
+            FileBrowserRepository.formatCompactBytes(currentEntry.sizeBytes)
+        } else {
+            ""
+        }
+        val metaText = listOf(countText, sizeText)
+            .filter { it.isNotEmpty() }
+            .joinToString(" • ")
 
         Scaffold(
             modifier = Modifier
@@ -217,89 +230,78 @@ fun FileViewerDialog(
                 .testTag("file_viewer_dialog"),
             containerColor = containerBg,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = barBg,
-                        titleContentColor = barContent,
-                        navigationIconContentColor = barContent,
-                        actionIconContentColor = barContent
-                    ),
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.testTag("viewer_close_button")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close viewer")
-                        }
-                    },
-                    title = {
-                        Column {
-                            Text(
-                                text = currentEntry.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val countText = if (state.items.size > 1) {
-                                "${state.currentIndex + 1} / ${state.items.size}"
-                            } else {
-                                ""
+                if (!isDarkTheater) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = barBg,
+                            titleContentColor = barContent,
+                            navigationIconContentColor = barContent,
+                            actionIconContentColor = barContent
+                        ),
+                        navigationIcon = {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.testTag("viewer_close_button")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close viewer")
                             }
-                            val sizeText = if (currentEntry.sizeBytes > 0L) {
-                                FileBrowserRepository.formatCompactBytes(currentEntry.sizeBytes)
-                            } else {
-                                ""
-                            }
-                            val meta = listOf(countText, sizeText)
-                                .filter { it.isNotEmpty() }
-                                .joinToString(" • ")
-                            if (meta.isNotEmpty()) {
+                        },
+                        title = {
+                            Column {
                                 Text(
-                                    text = meta,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = barSub,
-                                    maxLines = 1
+                                    text = currentEntry.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (metaText.isNotEmpty()) {
+                                    Text(
+                                        text = metaText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = barSub,
+                                        maxLines = 1
+                                    )
+                                }
                             }
-                        }
-                    },
-                    actions = {
-                        if (state.items.size > 1) {
+                        },
+                        actions = {
+                            if (state.items.size > 1) {
+                                IconButton(
+                                    onClick = { onNavigateDelta(-1) },
+                                    enabled = state.currentIndex > 0,
+                                    modifier = Modifier.testTag("viewer_prev_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                        contentDescription = "Previous file"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onNavigateDelta(1) },
+                                    enabled = state.currentIndex < state.items.lastIndex,
+                                    modifier = Modifier.testTag("viewer_next_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "Next file"
+                                    )
+                                }
+                            }
                             IconButton(
-                                onClick = { onNavigateDelta(-1) },
-                                enabled = state.currentIndex > 0,
-                                modifier = Modifier.testTag("viewer_prev_button")
+                                onClick = { onShare(currentEntry) },
+                                modifier = Modifier.testTag("viewer_share_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                    contentDescription = "Previous file"
-                                )
-                            }
-                            IconButton(
-                                onClick = { onNavigateDelta(1) },
-                                enabled = state.currentIndex < state.items.lastIndex,
-                                modifier = Modifier.testTag("viewer_next_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = "Next file"
-                                )
+                                Icon(Icons.Rounded.Share, contentDescription = "Share")
                             }
                         }
-                        IconButton(
-                            onClick = { onShare(currentEntry) },
-                            modifier = Modifier.testTag("viewer_share_button")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = "Share")
-                        }
-                    }
-                )
+                    )
+                }
             }
         ) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .then(if (isDarkTheater) Modifier else Modifier.padding(innerPadding))
             ) {
                 when {
                     contentKind == ViewerContentKind.UNSUPPORTED -> {
@@ -356,6 +358,115 @@ fun FileViewerDialog(
                                 }
                             )
                             ViewerContentKind.UNSUPPORTED -> Unit
+                        }
+                    }
+                }
+
+                if (isDarkTheater) {
+                    val pillColor = Color(0xFF1A1D24).copy(alpha = 0.78f)
+                    val pillBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = pillColor,
+                            contentColor = Color.White,
+                            shape = CircleShape,
+                            border = pillBorder
+                        ) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("viewer_close_button")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close viewer")
+                            }
+                        }
+
+                        Surface(
+                            color = pillColor,
+                            contentColor = Color.White,
+                            shape = CircleShape,
+                            border = pillBorder,
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = currentEntry.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (metaText.isNotEmpty()) {
+                                    Text(
+                                        text = metaText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f, fill = true))
+
+                        Surface(
+                            color = pillColor,
+                            contentColor = Color.White,
+                            shape = CircleShape,
+                            border = pillBorder
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                if (state.items.size > 1) {
+                                    IconButton(
+                                        onClick = { onNavigateDelta(-1) },
+                                        enabled = state.currentIndex > 0,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("viewer_prev_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                            contentDescription = "Previous file"
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onNavigateDelta(1) },
+                                        enabled = state.currentIndex < state.items.lastIndex,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("viewer_next_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = "Next file"
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onShare(currentEntry) },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("viewer_share_button")
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = "Share")
+                                }
+                            }
                         }
                     }
                 }
@@ -670,10 +781,14 @@ private fun ViewerAudioSurface(
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(36.dp),
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            ),
             tonalElevation = 2.dp,
             modifier = Modifier
-                .size(220.dp)
+                .size(232.dp)
                 .aspectRatio(1f)
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -737,52 +852,70 @@ private fun ViewerAudioSurface(
 
         Spacer(Modifier.height(20.dp))
 
+        val playCorner by animateDpAsState(
+            targetValue = if (isPlaying) 20.dp else 34.dp,
+            animationSpec = RoverExpressiveMotion.cornerMorphSpring,
+            label = "audio_play_corner"
+        )
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            IconButton(
+            FilledTonalIconButton(
                 onClick = { player?.seekToPreviousMediaItem() },
                 enabled = player?.hasPreviousMediaItem() == true,
-                modifier = Modifier.size(48.dp)
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                modifier = Modifier.size(52.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = "Previous track",
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             }
 
-            FilledIconButton(
+            Surface(
                 onClick = {
-                    val p = player ?: return@FilledIconButton
+                    val p = player ?: return@Surface
                     if (p.isPlaying) p.pause() else p.play()
                 },
                 enabled = player != null,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
+                shape = RoundedCornerShape(playCorner),
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 2.dp,
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(68.dp)
                     .testTag("viewer_audio_play_pause")
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(32.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
 
-            IconButton(
+            FilledTonalIconButton(
                 onClick = { player?.seekToNextMediaItem() },
                 enabled = player?.hasNextMediaItem() == true,
-                modifier = Modifier.size(48.dp)
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                modifier = Modifier.size(52.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = "Next track",
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }

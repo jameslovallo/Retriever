@@ -3140,6 +3140,73 @@ class ExampleRobolectricTest {
             testFolder.deleteRecursively()
         }
     }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun floatingSelectionToolbarExposesQuickActionsAndProviderFiltersWork() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "ToolbarTest_${System.currentTimeMillis()}").apply { mkdirs() }
+        val doc = File(workspace, "notes.txt").apply { writeText("hello") }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("edit_remotes_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("provider_category_filters").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("provider_filter_all").assertIsDisplayed()
+                composeRule.onNodeWithTag("provider_filter_object_storage").performClick()
+                composeRule.waitForIdle()
+                composeRule.onAllNodesWithTag("provider_card_dropbox").fetchSemanticsNodes().let { nodes ->
+                    assertTrue(nodes.isEmpty())
+                }
+                composeRule.onNodeWithTag("provider_filter_all").performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("close_remotes_sheet_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storages_sheet_title").fetchSemanticsNodes().isEmpty()
+                }
+
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText(doc.name).fetchSemanticsNodes().isNotEmpty()
+                }
+
+                composeRule.onNodeWithText(doc.name).performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("toolbar_copy_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                val copyBounds = composeRule.onNodeWithTag("toolbar_copy_button").getBoundsInRoot()
+                val moveBounds = composeRule.onNodeWithTag("toolbar_move_button").getBoundsInRoot()
+                val shareBounds = composeRule.onNodeWithTag("toolbar_share_button").getBoundsInRoot()
+                val moreBounds = composeRule.onNodeWithTag("selection_fab").getBoundsInRoot()
+                assertTrue(copyBounds.right <= moveBounds.left)
+                assertTrue(moveBounds.right <= shareBounds.left)
+                assertTrue(shareBounds.right <= moreBounds.left)
+
+                composeRule.onNodeWithTag("toolbar_copy_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithText("Copy here").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("Copy here").assertIsDisplayed()
+            }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
 }
 
 private object EspressoCompat {

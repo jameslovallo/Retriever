@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
@@ -36,6 +38,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +79,7 @@ import com.example.model.FileViewMode
 import com.example.model.GoogleDriveSafStatus
 import com.example.model.MountedRemote
 import com.example.model.PinnedFavorite
+import com.example.model.ProviderCategory
 import com.example.model.RcloneProvider
 import com.example.model.RcloneProviderCatalog
 import com.example.model.RenameToken
@@ -610,24 +615,73 @@ private fun RemotesListContent(
     onProviderClick: (RcloneProvider) -> Unit
 ) {
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var selectedCategory by remember { mutableStateOf<ProviderCategory?>(null) }
+    val filteredProviders = remember(providers, selectedCategory) {
+        val matching = if (selectedCategory == null) {
+            providers
+        } else {
+            providers.filter { it.category == selectedCategory }
+        }
+        matching.sortedBy { it.displayName.lowercase() }
+    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("providers_grid"),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 8.dp,
-            bottom = 28.dp + navBottomPadding
-        ),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items(providers.sortedBy { it.displayName.lowercase() }, key = { it.id }) { provider ->
-            RemoteProviderRowCard(
-                provider = provider,
-                onClick = { onProviderClick(provider) }
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("provider_category_filters"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "filter_all") {
+                FilterChip(
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null },
+                    label = { Text("All") },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier.testTag("provider_filter_all")
+                )
+            }
+            items(ProviderCategory.entries, key = { it.name }) { category ->
+                FilterChip(
+                    selected = selectedCategory == category,
+                    onClick = {
+                        selectedCategory = if (selectedCategory == category) null else category
+                    },
+                    label = { Text(category.label) },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier.testTag("provider_filter_${category.name.lowercase()}")
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("providers_grid"),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 6.dp,
+                bottom = 28.dp + navBottomPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(filteredProviders, key = { it.id }) { provider ->
+                RemoteProviderRowCard(
+                    provider = provider,
+                    onClick = { onProviderClick(provider) }
+                )
+            }
         }
     }
 }

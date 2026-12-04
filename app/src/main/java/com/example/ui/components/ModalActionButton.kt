@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -25,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +41,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.RoverExpressiveMotion
+
+enum class ConnectedButtonPosition {
+    SINGLE,
+    START,
+    MIDDLE,
+    END
+}
 
 @Composable
 fun ModalActionButton(
@@ -44,14 +57,43 @@ fun ModalActionButton(
     contentDescription: String? = label,
     modifier: Modifier = Modifier,
     destructive: Boolean = false,
+    prominent: Boolean = false,
     enabled: Boolean = true,
     isInProgress: Boolean = false,
     progressFraction: Float? = null,
     progressTestTag: String? = null,
-    shape: Shape = CircleShape,
+    connectedPosition: ConnectedButtonPosition = ConnectedButtonPosition.SINGLE,
+    shape: Shape? = null,
     testTag: String? = null,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val outerRadius = 28.dp
+    val innerRadius = if (isPressed) 24.dp else 12.dp
+    val animatedInner by animateDpAsState(
+        targetValue = innerRadius,
+        animationSpec = RoverExpressiveMotion.cornerMorphSpring,
+        label = "modal_action_inner_radius"
+    )
+    val effectiveShape: Shape = shape ?: when (connectedPosition) {
+        ConnectedButtonPosition.SINGLE -> CircleShape
+        ConnectedButtonPosition.START -> RoundedCornerShape(
+            topStart = outerRadius,
+            bottomStart = outerRadius,
+            topEnd = animatedInner,
+            bottomEnd = animatedInner
+        )
+        ConnectedButtonPosition.MIDDLE -> RoundedCornerShape(animatedInner)
+        ConnectedButtonPosition.END -> RoundedCornerShape(
+            topStart = animatedInner,
+            bottomStart = animatedInner,
+            topEnd = outerRadius,
+            bottomEnd = outerRadius
+        )
+    }
+
     val buttonModifier = modifier
         .height(56.dp)
         .then(testTag?.let { Modifier.testTag(it) } ?: Modifier)
@@ -71,10 +113,10 @@ fun ModalActionButton(
             label = "modal_action_button_progress"
         )
         Surface(
-            shape = shape,
+            shape = effectiveShape,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            modifier = buttonModifier.clip(shape)
+            modifier = buttonModifier.clip(effectiveShape)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (progressFraction != null) {
@@ -82,7 +124,7 @@ fun ModalActionButton(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(animatedFraction)
-                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f))
                     )
                 }
                 Row(
@@ -131,8 +173,9 @@ fun ModalActionButton(
         Button(
             onClick = onClick,
             enabled = enabled,
+            interactionSource = interactionSource,
             modifier = buttonModifier,
-            shape = shape,
+            shape = effectiveShape,
             contentPadding = PaddingValues(horizontal = horizontalPadding),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.error,
@@ -149,12 +192,21 @@ fun ModalActionButton(
         FilledTonalButton(
             onClick = onClick,
             enabled = enabled,
+            interactionSource = interactionSource,
             modifier = buttonModifier,
-            shape = shape,
+            shape = effectiveShape,
             contentPadding = PaddingValues(horizontal = horizontalPadding),
             colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurface
+                containerColor = if (prominent) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (prominent) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
             )
         ) {
             ModalActionButtonContent(

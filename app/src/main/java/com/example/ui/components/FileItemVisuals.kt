@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +56,7 @@ import com.example.model.RcloneProviderCatalog
 import com.example.model.ShortcutType
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
+import com.example.ui.theme.RoverExpressiveMotion
 import java.text.DateFormat
 import java.util.Date
 
@@ -70,12 +72,26 @@ fun shortcutIcon(shortcut: ShortcutType): ImageVector = when (shortcut) {
 }
 
 @Composable
-fun shortcutContainerColor(shortcut: ShortcutType): Color =
-    MaterialTheme.colorScheme.surfaceContainerHighest
+fun shortcutContainerColor(shortcut: ShortcutType): Color = when (shortcut) {
+    ShortcutType.DOCUMENTS,
+    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.primaryContainer
+    ShortcutType.DOWNLOADS,
+    ShortcutType.AUDIO -> MaterialTheme.colorScheme.secondaryContainer
+    ShortcutType.IMAGES,
+    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.tertiaryContainer
+    ShortcutType.RECENT -> MaterialTheme.colorScheme.surfaceContainerHighest
+}
 
 @Composable
-fun shortcutContentColor(shortcut: ShortcutType): Color =
-    MaterialTheme.colorScheme.onSurfaceVariant
+fun shortcutContentColor(shortcut: ShortcutType): Color = when (shortcut) {
+    ShortcutType.DOCUMENTS,
+    ShortcutType.VIDEOS -> MaterialTheme.colorScheme.onPrimaryContainer
+    ShortcutType.DOWNLOADS,
+    ShortcutType.AUDIO -> MaterialTheme.colorScheme.onSecondaryContainer
+    ShortcutType.IMAGES,
+    ShortcutType.ARCHIVES -> MaterialTheme.colorScheme.onTertiaryContainer
+    ShortcutType.RECENT -> MaterialTheme.colorScheme.onSurfaceVariant
+}
 
 @Composable
 fun storageIcon(storage: StorageVolumeInfo): ImageVector = when (storage.kind) {
@@ -149,7 +165,16 @@ fun FileThumbnailBox(
         }
     ) {
         val effectiveSize = size ?: maxWidth.coerceAtLeast(48.dp)
-        val containerCornerRadius = effectiveSize * (1f / 3f)
+        val targetCornerRadius = if (isSelected || isActiveOrHovered) {
+            (effectiveSize * 0.40f).coerceAtMost(effectiveSize * 0.5f)
+        } else {
+            effectiveSize * (1f / 3f)
+        }
+        val containerCornerRadius by animateDpAsState(
+            targetValue = targetCornerRadius,
+            animationSpec = RoverExpressiveMotion.cornerMorphSpring,
+            label = "thumbnail_corner_morph"
+        )
         val shape = RoundedCornerShape(containerCornerRadius)
         Box(
             modifier = Modifier

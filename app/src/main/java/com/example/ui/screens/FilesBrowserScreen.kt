@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -68,27 +69,33 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FabPosition
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -103,6 +110,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -138,6 +146,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -188,8 +197,11 @@ import com.example.ui.components.formatStorageCompactGb
 import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.components.resolveDirectoryForFolderEntry
 import com.example.ui.components.resolveDirectoryForPinnedFavorite
+import com.example.ui.components.shortcutContainerColor
+import com.example.ui.components.shortcutContentColor
 import com.example.ui.components.shortcutIcon
 import com.example.ui.components.storageIcon
+import com.example.ui.theme.RoverExpressiveMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.yield
@@ -746,9 +758,15 @@ fun FilesBrowserScreen(
                                         modifier = Modifier.testTag("home_transfer_progress_button")
                                     )
                                 }
-                                IconButton(
+                                FilledTonalIconButton(
                                     onClick = { onToggleSearchActive(true) },
-                                    modifier = Modifier.testTag("home_search_button")
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .testTag("home_search_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Search,
@@ -761,20 +779,32 @@ fun FilesBrowserScreen(
                                         isGooglePhotosInstalled(context)
                                 }
                                 if (showGooglePhotosAction) {
-                                    IconButton(
+                                    FilledTonalIconButton(
                                         onClick = { launchGooglePhotosFreeUpSpace(context) },
-                                        modifier = Modifier.testTag("images_google_photos_button")
+                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .testTag("images_google_photos_button")
                                     ) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_provider_google_photos),
                                             contentDescription = "Free up space with Google Photos",
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
-                                IconButton(
+                                FilledTonalIconButton(
                                     onClick = { showSortSheet = true },
-                                    modifier = Modifier.testTag("view_sort_button")
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .testTag("view_sort_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Tune,
@@ -795,27 +825,151 @@ fun FilesBrowserScreen(
                         visible = !dragController.isDragging &&
                             state.selectedIds.isNotEmpty() &&
                             (!isHome || state.isSearchActive),
-                        enter = scaleIn() + fadeIn(),
+                        enter = scaleIn(animationSpec = RoverExpressiveMotion.spatialSpring()) + fadeIn(),
                         exit = scaleOut() + fadeOut()
                     ) {
-                        ExtendedFloatingActionButton(
-                            onClick = { showActionsSheet = true },
+                        val selected = state.selectedEntries
+                        val needsZipToShare = selected.any { it.isDirectory }
+                        val zipActionIcon = ImageVector.vectorResource(R.drawable.folder_zip_24)
+                        val isZipSharing = state.zipAndShareProgress != null
+
+                        Surface(
                             shape = CircleShape,
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Modify selected"
-                                )
-                            },
-                            text = {
-                                Text("${state.selectedIds.size} selected")
-                            },
-                            modifier = Modifier
-                                .navigationBarsPadding()
-                                .testTag("selection_fab")
-                        )
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 4.dp,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.navigationBarsPadding()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FilledTonalIconButton(
+                                    onClick = { transferTargets = selected to false },
+                                    enabled = !isZipSharing && selected.isNotEmpty(),
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .testTag("toolbar_copy_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy selected",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                FilledTonalIconButton(
+                                    onClick = { transferTargets = selected to true },
+                                    enabled = !isZipSharing && selected.isNotEmpty(),
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .testTag("toolbar_move_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
+                                        contentDescription = "Move selected",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                if (isZipSharing) {
+                                    val progress = state.zipAndShareProgress
+                                    val fraction = progress?.let { p ->
+                                        if (p.total > 0) (p.completed.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) else null
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .testTag("toolbar_share_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (fraction != null) {
+                                                CircularProgressIndicator(
+                                                    progress = { fraction },
+                                                    modifier = Modifier.size(20.dp),
+                                                    strokeWidth = 2.5.dp,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            } else {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(20.dp),
+                                                    strokeWidth = 2.5.dp,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            if (selected.isEmpty()) return@FilledTonalIconButton
+                                            if (needsZipToShare) {
+                                                onZipAndShareEntries(selected) {}
+                                            } else {
+                                                onShareEntries(selected)
+                                            }
+                                        },
+                                        enabled = selected.isNotEmpty(),
+                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .testTag("toolbar_share_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (needsZipToShare) zipActionIcon else Icons.Rounded.Share,
+                                            contentDescription = if (needsZipToShare) "Zip & share" else "Share selected",
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { showActionsSheet = true },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .testTag("selection_fab")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "${state.selectedIds.size} selected",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreHoriz,
+                                            contentDescription = "More actions",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             ) { innerPadding ->
@@ -1473,7 +1627,8 @@ private fun HomeNavigationContent(
                             )
                         }
                         Row(
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (activeTransfers.isNotEmpty()) {
                                 HeaderTransferProgressButton(
@@ -1482,8 +1637,12 @@ private fun HomeNavigationContent(
                                     modifier = Modifier.testTag("${tagPrefix}transfer_progress_button")
                                 )
                             }
-                            IconButton(
+                            FilledTonalIconButton(
                                 onClick = { onToggleSearchActive(true) },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
                                 modifier = Modifier.testTag("${tagPrefix}search_button")
                             ) {
                                 Icon(
@@ -1541,6 +1700,8 @@ private fun HomeNavigationContent(
                     icon = shortcutIcon(shortcut),
                     label = shortcut.label,
                     isActive = isActive,
+                    iconContainerColor = shortcutContainerColor(shortcut),
+                    iconContentColor = shortcutContentColor(shortcut),
                     onClick = { onShortcutClick(shortcut) },
                     modifier = Modifier.testTag("${tagPrefix}shortcut_card_${shortcut.id.lowercase()}")
                 )
@@ -1703,11 +1864,22 @@ private fun HomeSectionCard(
     usageDescription: String? = null,
     progressTag: String? = null,
     usageTextTag: String? = null,
+    iconContainerColor: Color? = null,
+    iconContentColor: Color? = null,
     isDragDropHovered: Boolean = false,
     onLongClick: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(18.dp)
+    val cardContainerColor by animateColorAsState(
+        targetValue = when {
+            isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            isActive -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = RoverExpressiveMotion.effectsSpring(),
+        label = "home_card_container"
+    )
     ElevatedCard(
         modifier = modifier
             .fillMaxWidth()
@@ -1730,11 +1902,7 @@ private fun HomeSectionCard(
             ),
         shape = shape,
         colors = CardDefaults.elevatedCardColors(
-            containerColor = if (isDragDropHovered) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            }
+            containerColor = cardContainerColor
         )
     ) {
         Row(
@@ -1744,28 +1912,33 @@ private fun HomeSectionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val badgeContainer = when {
+                isActive || isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer
+                iconContainerColor != null -> iconContainerColor
+                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+            }
+            val badgeTint = when {
+                isActive || isDragDropHovered -> MaterialTheme.colorScheme.primary
+                iconContentColor != null -> iconContentColor
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                shape = RoundedCornerShape(12.dp),
+                color = badgeContainer,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.size(36.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val iconTint = if (isActive || isDragDropHovered) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
                     if (provider != null) {
                         ProviderIcon(
                             provider = provider,
-                            tint = iconTint,
+                            tint = badgeTint,
                             modifier = Modifier.size(20.dp)
                         )
                     } else {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = iconTint,
+                            tint = badgeTint,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1868,19 +2041,34 @@ private fun SectionHeaderRow(
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag(titleTag)
         )
-        IconButton(
-            onClick = onEditClick,
-            modifier = Modifier.testTag(editTag)
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .clickable(onClick = onEditClick)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = editContentDescription
+                }
+                .testTag(editTag),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Edit,
-                contentDescription = editContentDescription,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = CircleShape
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -2283,19 +2471,24 @@ private fun EntryListRow(
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
     val isActiveOrHovered = isHovered || isPressed || isFocused || isDragDropHovered
-    val hoverShape = RoundedCornerShape(14.dp)
+    val hoverShape = RoundedCornerShape(16.dp)
+    val selectedBg by animateColorAsState(
+        targetValue = when {
+            isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            else -> Color.Transparent
+        },
+        animationSpec = RoverExpressiveMotion.effectsSpring(),
+        label = "entry_row_bg"
+    )
 
     val rowModifier = modifier
         .fillMaxWidth()
         .alpha(if (isBeingDragged) 0.35f else 1f)
+        .background(color = selectedBg, shape = hoverShape)
         .then(
             if (isDragDropHovered) {
-                Modifier
-                    .background(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        shape = hoverShape
-                    )
-                    .border(2.dp, MaterialTheme.colorScheme.primary, hoverShape)
+                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, hoverShape)
             } else {
                 Modifier
             }
