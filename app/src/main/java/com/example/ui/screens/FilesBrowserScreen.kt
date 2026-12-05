@@ -74,6 +74,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -141,7 +142,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -752,7 +752,6 @@ fun FilesBrowserScreen(
                     ) {
                         val selected = state.selectedEntries
                         val needsZipToShare = selected.any { it.isDirectory }
-                        val zipActionIcon = ImageVector.vectorResource(R.drawable.folder_zip_24)
                         val isZipSharing = state.zipAndShareProgress != null
 
                         Surface(
@@ -858,7 +857,7 @@ fun FilesBrowserScreen(
                                             .testTag("toolbar_share_button")
                                     ) {
                                         Icon(
-                                            imageVector = if (needsZipToShare) zipActionIcon else Icons.Rounded.Share,
+                                            imageVector = Icons.Rounded.Share,
                                             contentDescription = if (needsZipToShare) "Zip & share" else "Share selected",
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -1937,12 +1936,11 @@ private fun HomeNavigationContent(
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.categories_label),
-                    actionLabel = "Edit",
-                    actionIcon = null,
-                    editContentDescription = "Edit favorites",
-                    onEditClick = onCustomizeFavoritesClick,
+                    actionIcon = Icons.Rounded.Edit,
+                    actionContentDescription = stringResource(R.string.edit_favorites_cd),
+                    onActionClick = onCustomizeFavoritesClick,
                     titleTag = "${tagPrefix}favorites_header",
-                    editTag = "${tagPrefix}customize_shortcuts_button"
+                    actionTag = "${tagPrefix}customize_shortcuts_button"
                 )
             }
 
@@ -2009,12 +2007,11 @@ private fun HomeNavigationContent(
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.storages_label),
-                    actionLabel = "Add",
                     actionIcon = Icons.Rounded.Add,
-                    editContentDescription = "Edit storage",
-                    onEditClick = onEditRemotesClick,
+                    actionContentDescription = stringResource(R.string.add_storage_cd),
+                    onActionClick = onEditRemotesClick,
                     titleTag = "${tagPrefix}remotes_header",
-                    editTag = "${tagPrefix}edit_remotes_button",
+                    actionTag = "${tagPrefix}edit_remotes_button",
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -2282,12 +2279,11 @@ private fun HomeSectionCard(
 @Composable
 private fun SectionHeaderRow(
     title: String,
-    actionLabel: String,
-    actionIcon: ImageVector?,
-    editContentDescription: String,
-    onEditClick: () -> Unit,
+    actionIcon: ImageVector,
+    actionContentDescription: String,
+    onActionClick: () -> Unit,
     titleTag: String,
-    editTag: String,
+    actionTag: String,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -2302,43 +2298,20 @@ private fun SectionHeaderRow(
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.testTag(titleTag)
         )
-        Box(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .clickable(onClick = onEditClick)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = editContentDescription
-                }
-                .testTag(editTag),
-            contentAlignment = Alignment.Center
+        FilledTonalIconButton(
+            onClick = onActionClick,
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ),
+            modifier = Modifier.testTag(actionTag)
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = CircleShape
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (actionIcon != null) {
-                        Icon(
-                            imageVector = actionIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Text(
-                        text = actionLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                }
-            }
+            Icon(
+                imageVector = actionIcon,
+                contentDescription = actionContentDescription,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

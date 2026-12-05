@@ -292,8 +292,14 @@ class ExampleRobolectricTest {
                 assertTrue(storageHeight < 76.dp)
 
                 composeRule.onNodeWithTag("home_search_button").assertTextContains("Search files")
-                composeRule.onNodeWithTag("customize_shortcuts_button").assertTextContains("Edit")
-                composeRule.onNodeWithTag("edit_remotes_button").assertTextContains("Add")
+                composeRule.onNodeWithTag("customize_shortcuts_button")
+                    .assertIsDisplayed()
+                    .assert(androidx.compose.ui.test.hasContentDescription("Edit favorites"))
+                composeRule.onNodeWithTag("edit_remotes_button")
+                    .assertIsDisplayed()
+                    .assert(androidx.compose.ui.test.hasContentDescription("Add storage"))
+                composeRule.onNodeWithText("Edit").assertDoesNotExist()
+                composeRule.onNodeWithText("Add").assertDoesNotExist()
 
                 // Tapping Add on Storage heading opens the simplified storage list.
                 composeRule.onNodeWithTag("edit_remotes_button").performClick()
