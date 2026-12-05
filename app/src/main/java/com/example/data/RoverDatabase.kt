@@ -139,5 +139,12 @@ abstract class RoverDatabase : RoomDatabase() {
                     .also { instance = it }
             }
         }
+
+        internal fun resetForTest() {
+            synchronized(this) {
+                instance?.close()
+                instance = null
+            }
+        }
     }
 }

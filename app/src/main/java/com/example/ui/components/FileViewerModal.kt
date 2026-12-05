@@ -44,14 +44,19 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,12 +66,16 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import com.example.ui.theme.RoverExpressiveMotion
@@ -81,6 +90,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +104,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -127,9 +138,11 @@ import com.example.viewer.ResolvedViewerSource
 import com.example.viewer.TextPreviewContent
 import com.example.viewer.ViewerContentKind
 import com.example.viewer.ViewerFormatDetector
+import com.example.viewer.WallpaperTarget
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -153,12 +166,17 @@ fun FileViewerDialog(
     }
     val isDarkTheater = contentKind == ViewerContentKind.IMAGE || contentKind == ViewerContentKind.VIDEO
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val viewerSnackbarHostState = remember { SnackbarHostState() }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var resolvedSource by remember(currentEntry.id) { mutableStateOf<ResolvedViewerSource?>(null) }
     var resolveError by remember(currentEntry.id) { mutableStateOf<String?>(null) }
     var isResolving by remember(currentEntry.id) {
         mutableStateOf(contentKind != ViewerContentKind.UNSUPPORTED)
     }
+    var showWallpaperDialog by remember(currentEntry.id) { mutableStateOf(false) }
+    var isApplyingWallpaper by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentEntry.id, contentKind, reloadNonce) {
         if (contentKind == ViewerContentKind.UNSUPPORTED) {
@@ -458,6 +476,20 @@ fun FileViewerDialog(
                                         )
                                     }
                                 }
+                                if (contentKind == ViewerContentKind.IMAGE) {
+                                    IconButton(
+                                        onClick = { showWallpaperDialog = true },
+                                        enabled = !isResolving && resolveError == null,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("viewer_wallpaper_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Wallpaper,
+                                            contentDescription = stringResource(R.string.set_as_wallpaper)
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = { onShare(currentEntry) },
                                     modifier = Modifier
@@ -470,8 +502,194 @@ fun FileViewerDialog(
                         }
                     }
                 }
+
+                SnackbarHost(
+                    hostState = viewerSnackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                )
             }
         }
+    }
+
+    if (showWallpaperDialog && contentKind == ViewerContentKind.IMAGE) {
+        val hasSystemCropper = remember(viewerRepository) {
+            viewerRepository.hasSystemWallpaperCropper()
+        }
+        val wallpaperFailMsg = stringResource(R.string.wallpaper_update_failed)
+        val wallpaperHomeMsg = stringResource(R.string.wallpaper_updated_home)
+        val wallpaperLockMsg = stringResource(R.string.wallpaper_updated_lock)
+        val wallpaperBothMsg = stringResource(R.string.wallpaper_updated_both)
+
+        fun applyWallpaper(target: WallpaperTarget) {
+            if (isApplyingWallpaper) return
+            scope.launch {
+                isApplyingWallpaper = true
+                val res = viewerRepository.setAsWallpaper(
+                    entry = currentEntry,
+                    target = target,
+                    source = resolvedSource
+                )
+                isApplyingWallpaper = false
+                res.fold(
+                    onSuccess = {
+                        showWallpaperDialog = false
+                        val successMsg = when (target) {
+                            WallpaperTarget.HOME -> wallpaperHomeMsg
+                            WallpaperTarget.LOCK -> wallpaperLockMsg
+                            WallpaperTarget.BOTH -> wallpaperBothMsg
+                        }
+                        viewerSnackbarHostState.showSnackbar(successMsg)
+                    },
+                    onFailure = { err ->
+                        showWallpaperDialog = false
+                        viewerSnackbarHostState.showSnackbar(
+                            err.message?.takeIf { it.isNotBlank() } ?: wallpaperFailMsg
+                        )
+                    }
+                )
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { if (!isApplyingWallpaper) showWallpaperDialog = false },
+            modifier = Modifier.testTag("wallpaper_target_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.set_as_wallpaper),
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.wallpaper_dialog_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (isApplyingWallpaper) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    FilledTonalButton(
+                        onClick = { applyWallpaper(WallpaperTarget.HOME) },
+                        enabled = !isApplyingWallpaper,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("viewer_wallpaper_home_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Home,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.wallpaper_home_screen),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { applyWallpaper(WallpaperTarget.LOCK) },
+                        enabled = !isApplyingWallpaper,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("viewer_wallpaper_lock_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.wallpaper_lock_screen),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = { applyWallpaper(WallpaperTarget.BOTH) },
+                        enabled = !isApplyingWallpaper,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("viewer_wallpaper_both_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.wallpaper_both_screens),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (hasSystemCropper) {
+                        OutlinedButton(
+                            onClick = {
+                                if (isApplyingWallpaper) return@OutlinedButton
+                                scope.launch {
+                                    isApplyingWallpaper = true
+                                    val intentRes = viewerRepository.createSystemWallpaperIntent(
+                                        entry = currentEntry,
+                                        source = resolvedSource
+                                    )
+                                    isApplyingWallpaper = false
+                                    intentRes.fold(
+                                        onSuccess = { intent ->
+                                            showWallpaperDialog = false
+                                            runCatching { context.startActivity(intent) }
+                                                .onFailure {
+                                                    viewerSnackbarHostState.showSnackbar(wallpaperFailMsg)
+                                                }
+                                        },
+                                        onFailure = {
+                                            showWallpaperDialog = false
+                                            viewerSnackbarHostState.showSnackbar(wallpaperFailMsg)
+                                        }
+                                    )
+                                }
+                            },
+                            enabled = !isApplyingWallpaper,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("viewer_wallpaper_system_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Crop,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.wallpaper_system_crop),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { showWallpaperDialog = false },
+                    enabled = !isApplyingWallpaper,
+                    modifier = Modifier.testTag("viewer_wallpaper_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

@@ -8,6 +8,8 @@ import java.util.Properties
 import java.util.zip.GZIPInputStream
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.Sync
@@ -24,6 +26,9 @@ plugins {
 }
 
 abstract class BundleLatestRcloneTask : DefaultTask() {
+  @get:Input
+  abstract val forceRefresh: Property<Boolean>
+
   @get:OutputDirectory
   abstract val jniLibsDir: DirectoryProperty
 
@@ -32,15 +37,33 @@ abstract class BundleLatestRcloneTask : DefaultTask() {
 
   @TaskAction
   fun bundle() {
+    val refresh = forceRefresh.getOrElse(false)
     val jniBase = jniLibsDir.get().asFile
     val assetsBase = assetsDir.get().asFile
     assetsBase.mkdirs()
 
+    val abiMap = mapOf(
+      "arm64-v8a" to "rclone-android-21-armv8a.gz",
+      "armeabi-v7a" to "rclone-android-21-armv7a.gz",
+      "x86_64" to "rclone-android-21-x64.gz",
+      "x86" to "rclone-android-21-x86.gz"
+    )
+    val metaFile = File(assetsBase, "rclone_meta.properties")
+    val existingAbisReady = abiMap.keys.all { abi ->
+      val so = File(jniBase, "$abi/librclone.so")
+      so.exists() && so.length() > 1024L
+    }
+    val existingVersion = if (metaFile.exists()) {
+      Properties().apply { metaFile.inputStream().use { load(it) } }.getProperty("version")?.trim()
+    } else {
+      null
+    }
+
     fun fetchText(urlStr: String): String? {
       return try {
         val conn = (URI.create(urlStr).toURL().openConnection() as HttpURLConnection).apply {
-          connectTimeout = 5000
-          readTimeout = 8000
+          connectTimeout = 2000
+          readTimeout = 3000
           instanceFollowRedirects = true
           setRequestProperty("User-Agent", "Rover-Android-Builder/1.0")
         }
@@ -85,21 +108,29 @@ abstract class BundleLatestRcloneTask : DefaultTask() {
 
     val rawVersion = fetchText("https://downloads.rclone.org/version.txt")
       ?: fetchText("https://beta.rclone.org/version.txt")
-    val versionToken = rawVersion
+    val remoteVersion = rawVersion
       ?.split(Regex("\\s+"))
       ?.firstOrNull { it.startsWith("v") }
-      ?: "latest"
+    val versionChanged = remoteVersion != null && remoteVersion != existingVersion
 
-    val abiMap = mapOf(
-      "arm64-v8a" to "rclone-android-21-armv8a.gz",
-      "armeabi-v7a" to "rclone-android-21-armv7a.gz",
-      "x86_64" to "rclone-android-21-x64.gz",
-      "x86" to "rclone-android-21-x86.gz"
-    )
+    if (!refresh && existingAbisReady && metaFile.exists() && !versionChanged) {
+      logger.lifecycle(
+        "Rover rclone bundler: using cached ${existingVersion ?: "latest"} " +
+          "(check=${remoteVersion ?: "offline"})"
+      )
+      return
+    }
+
+    val versionToken = remoteVersion ?: existingVersion ?: "latest"
+    val mustRedownloadAll = refresh || versionChanged
 
     var bundledAbis = 0
     for ((abi, artifact) in abiMap) {
       val dest = File(jniBase, "$abi/librclone.so")
+      if (!mustRedownloadAll && dest.exists() && dest.length() > 1024L) {
+        bundledAbis++
+        continue
+      }
       val candidateUrls = buildList {
         if (versionToken != "latest") {
           add("https://downloads.rclone.org/$versionToken/testbuilds/$artifact")
@@ -120,10 +151,10 @@ abstract class BundleLatestRcloneTask : DefaultTask() {
       }
     }
 
-    val metaFile = File(assetsBase, "rclone_meta.properties")
-    metaFile.writeText(
-      "version=$versionToken\nbundledAbis=$bundledAbis\ntimestamp=${System.currentTimeMillis()}\n"
-    )
+    val nextMetaContent = "version=$versionToken\nbundledAbis=$bundledAbis\n"
+    if (!metaFile.exists() || metaFile.readText() != nextMetaContent) {
+      metaFile.writeText(nextMetaContent)
+    }
     logger.lifecycle("Rover rclone bundler: version=$versionToken, bundledAbis=$bundledAbis/4")
   }
 }
@@ -216,12 +247,15 @@ android {
   }
 }
 
+val refreshRcloneRequested = (project.findProperty("refreshRclone") as? String)?.toBooleanStrictOrNull() == true
+
 androidComponents {
   onVariants { variant ->
     val capName = variant.name.replaceFirstChar { it.uppercase() }
     val bundleTask = tasks.register<BundleLatestRcloneTask>("bundleLatestRclone$capName") {
       group = "rclone"
       description = "Fetches and bundles the latest rclone native library for $capName."
+      forceRefresh.set(refreshRcloneRequested)
       outputs.upToDateWhen { false }
     }
     variant.sources.jniLibs?.addGeneratedSourceDirectory(
@@ -251,17 +285,10 @@ val robolectricSdk29Deps by configurations.creating {
   isTransitive = false
 }
 
-val robolectricSdk34Deps by configurations.creating {
-  isCanBeConsumed = false
-  isCanBeResolved = true
-  isTransitive = false
-}
-
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
 
 val prepareRobolectricDeps by tasks.registering(Sync::class) {
   from(robolectricSdk29Deps)
-  from(robolectricSdk34Deps)
   into(robolectricDepsDir)
 }
 
@@ -344,7 +371,6 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
   robolectricSdk29Deps("org.robolectric:android-all-instrumented:10-robolectric-5803371-i7")
-  robolectricSdk34Deps("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)

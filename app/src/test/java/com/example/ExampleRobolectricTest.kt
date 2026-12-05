@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +11,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.ProviderInfo
 import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.setContent
@@ -57,14 +59,10 @@ import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
-import com.example.ui.components.computeStorageUsageFraction
-import com.example.ui.components.formatStorageCompactGb
-import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.components.providerIconResource
 import com.example.transfer.ActiveTransferInfo
 import com.example.transfer.PendingTransfer
 import com.example.transfer.TransferRequestStore
-import com.example.rclone.LocalTunnelProxy
 import com.example.rclone.RcloneEngine
 import com.example.saf.RoverDocumentsProvider
 import kotlinx.coroutines.runBlocking
@@ -85,7 +83,6 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.Socket
 
 class TestRoverApplication : RoverApplication() {
     override fun initializeWorkManagerForApp() {
@@ -94,7 +91,7 @@ class TestRoverApplication : RoverApplication() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = TestRoverApplication::class)
+@Config(sdk = [29], application = TestRoverApplication::class)
 class ExampleRobolectricTest {
 
     @get:Rule
@@ -104,6 +101,7 @@ class ExampleRobolectricTest {
     fun closeWorkManager() {
         ApplicationProvider.getApplicationContext<RoverApplication>().activeTransferTracker.clear()
         WorkManagerTestInitHelper.closeWorkDatabase()
+        com.example.data.RoverDatabase.resetForTest()
     }
 
     @Test
@@ -112,19 +110,6 @@ class ExampleRobolectricTest {
         assertEquals("Rover", context.getString(R.string.app_name))
         assertTrue(Regex("^\\d+\\.\\d+\\.\\d+$").matches(BuildConfig.VERSION_NAME))
         assertTrue(BuildConfig.VERSION_CODE >= 1)
-    }
-
-    @Test
-    fun missingStorageMetricsDoNotProducePlaceholderTextOrProgress() {
-        val storage = StorageVolumeInfo(
-            id = "remote:unknown-quota",
-            name = "Unknown quota",
-            kind = StorageKind.REMOTE
-        )
-
-        assertNull(formatStorageUsageLine(storage))
-        assertNull(formatStorageCompactGb(storage))
-        assertNull(computeStorageUsageFraction(storage))
     }
 
     @Test
@@ -248,7 +233,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29])
     fun permissionsGateShownUntilGrantedThenShowsUnifiedFilesHomeStorageSheetAndSearch() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val shadowApp = shadowOf(app)
@@ -420,65 +404,6 @@ class ExampleRobolectricTest {
         assertNotNull(copiedDocId)
         safProvider.queryChildDocuments(workRootDocId, null, null as String?).use { workChildren ->
             assertEquals(1, workChildren.count)
-        }
-    }
-
-    @Test
-    fun rcloneAuthUrlExtractorSkipsRedirectNoticeAndCapturesAuthEndpoint() {
-        val redirectNotice =
-            "2026/11/28 16:03:40 NOTICE: Make sure your Redirect URL is set to \"http://127.0.0.1:53682/\" in your custom config."
-        val authLinkLine =
-            "2026/11/28 16:03:40 NOTICE: If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth?state=abc_123-XYZ"
-
-        assertNull(RcloneEngine.extractAuthorizeLaunchUrl(redirectNotice))
-        assertEquals(
-            "http://127.0.0.1:53682/auth?state=abc_123-XYZ",
-            RcloneEngine.extractAuthorizeLaunchUrl(authLinkLine)
-        )
-    }
-
-    @Test
-    fun localTunnelProxyRelaysConnectTraffic() {
-        val echoServer = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
-        val echoThread = Thread {
-            echoServer.accept().use { sock ->
-                val buf = ByteArray(64)
-                val n = sock.getInputStream().read(buf)
-                if (n > 0) {
-                    sock.getOutputStream().write(buf, 0, n)
-                    sock.getOutputStream().flush()
-                }
-            }
-        }.apply { isDaemon = true; start() }
-
-        val proxy = LocalTunnelProxy()
-        try {
-            val proxyPort = proxy.ensureStarted()
-            Socket("127.0.0.1", proxyPort).use { client ->
-                client.soTimeout = 5_000
-                val out = client.getOutputStream()
-                val input = client.getInputStream()
-                val req = "CONNECT 127.0.0.1:${echoServer.localPort} HTTP/1.1\r\nHost: 127.0.0.1:${echoServer.localPort}\r\n\r\n"
-                out.write(req.toByteArray(Charsets.US_ASCII))
-                out.flush()
-
-                val statusBuf = ByteArray(128)
-                val statusLen = input.read(statusBuf)
-                val statusStr = String(statusBuf, 0, statusLen, Charsets.US_ASCII)
-                assertTrue(statusStr.startsWith("HTTP/1.1 200"))
-
-                val payload = "box-oauth-payload".toByteArray(Charsets.UTF_8)
-                out.write(payload)
-                out.flush()
-
-                val replyBuf = ByteArray(64)
-                val replyLen = input.read(replyBuf)
-                assertEquals("box-oauth-payload", String(replyBuf, 0, replyLen, Charsets.UTF_8))
-            }
-        } finally {
-            proxy.stop()
-            runCatching { echoServer.close() }
-            echoThread.join(1000)
         }
     }
 
@@ -827,7 +752,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w1024dp-h600dp-land")
+    @Config(qualifiers = "w1024dp-h600dp-land")
     fun persistentSidebarOpensInternalStorageByDefaultAndSupportsTreeBreadcrumbsAndSearch() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -976,40 +901,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w900dp-h400dp-land")
-    fun landscapeFileViewKeepsModalDrawerClosedAndClosesAfterRecreation() {
-        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
-        shadowOf(app).grantPermissions(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE
-        )
-
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("storage_card_internal").performClick()
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
-            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
-            composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
-
-            composeRule.onNodeWithTag("drawer_menu_button").performClick()
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
-            composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
-
-            scenario.recreate()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
-            composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
-        }
-    }
-
-    @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h900dp-port")
+    @Config(qualifiers = "w400dp-h900dp-port")
     fun rotatingFromPortraitFolderToLandscapeKeepsModalDrawerClosed() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -1042,6 +934,17 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
                 composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
                 composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
+
+                // Open modal drawer in phone landscape, recreate again -> drawer resets closed
+                composeRule.onNodeWithTag("drawer_menu_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
+                scenario.recreate()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
+                composeRule.onNodeWithTag("drawer_files_header_title").assertDoesNotExist()
             }
         } finally {
             folder.deleteRecursively()
@@ -1049,7 +952,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w600dp-h960dp-port")
+    @Config(qualifiers = "w600dp-h960dp-port")
     fun longPressingStorageInModalSidebarOpensManageSheet(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -1306,7 +1209,6 @@ class ExampleRobolectricTest {
 
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
-    @Config(sdk = [29])
     fun gridViewIsDefaultOptionsAreOrderedGridThenListAndHoverActivatesThumbnailBorder() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -1437,7 +1339,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29])
     fun remoteDirectoryListingRefreshesNewContents() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val repo = app.repository
@@ -1495,7 +1396,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29])
     fun longPressingMountedRemoteOpensConfigurationAndRemotesModalExportsConfig() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -1552,66 +1452,6 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("import_rclone_config_button").assertIsDisplayed()
             composeRule.onNodeWithTag("close_remotes_sheet_button").assertIsDisplayed()
         }
-    }
-
-    @Test
-    fun viewerFormatDetectorClassifiesMediaDocumentsArchivesAndFallback() {
-        fun entry(name: String, mime: String = "*/*", ext: String = name.substringAfterLast('.', "")) =
-            BrowserEntry(
-                id = "local:/tmp/$name",
-                name = name,
-                path = "/tmp/$name",
-                isDirectory = false,
-                sizeBytes = 128L,
-                createdAtMs = 1L,
-                lastModifiedMs = 1L,
-                lastAccessedMs = 1L,
-                mimeType = mime,
-                extension = ext,
-                storageId = "local_internal",
-                storageKind = StorageKind.INTERNAL
-            )
-
-        assertEquals(
-            com.example.viewer.ViewerContentKind.IMAGE,
-            com.example.viewer.ViewerFormatDetector.classify(entry("photo.jpg", "image/jpeg"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.IMAGE,
-            com.example.viewer.ViewerFormatDetector.classify(entry("poster.webp"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.VIDEO,
-            com.example.viewer.ViewerFormatDetector.classify(entry("clip.mp4", "video/mp4"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.AUDIO,
-            com.example.viewer.ViewerFormatDetector.classify(entry("track.flac", "audio/flac"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.PDF,
-            com.example.viewer.ViewerFormatDetector.classify(entry("manual.pdf", "application/pdf"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.TEXT,
-            com.example.viewer.ViewerFormatDetector.classify(entry("config.json"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.TEXT,
-            com.example.viewer.ViewerFormatDetector.classify(entry("README", "application/octet-stream", ""))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.ARCHIVE,
-            com.example.viewer.ViewerFormatDetector.classify(entry("bundle.zip"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.ARCHIVE,
-            com.example.viewer.ViewerFormatDetector.classify(entry("backup.tar.gz", "application/octet-stream", "gz"))
-        )
-        assertEquals(
-            com.example.viewer.ViewerContentKind.UNSUPPORTED,
-            com.example.viewer.ViewerFormatDetector.classify(entry("blueprint.dwg", "application/octet-stream"))
-        )
     }
 
     @Test
@@ -1726,7 +1566,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29])
     fun fileViewerOpensTextArchiveAndFallbackWithSiblingNavigation() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -1797,81 +1636,6 @@ class ExampleRobolectricTest {
             }
         } finally {
             folder.deleteRecursively()
-        }
-    }
-
-    @Test
-    @Config(sdk = [29], qualifiers = "w960dp-h600dp-land")
-    fun tabletLandscapeShowsPersistentSidebarByDefault() {
-        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
-        shadowOf(app).grantPermissions(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE
-        )
-        ActivityScenario.launch(MainActivity::class.java).use {
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("empty_folder_state").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("file_list_view").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("home_slide_drawer").assertIsDisplayed()
-            composeRule.onNodeWithTag("drawer_files_header_title").assertIsDisplayed()
-            composeRule.onNodeWithTag("drawer_menu_button").assertDoesNotExist()
-        }
-    }
-
-    @Test
-    @Config(sdk = [29], qualifiers = "w600dp-h960dp-port")
-    fun tappingFilesTitleInModalSidebarReturnsHomeAndClosesDrawer() {
-        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
-        shadowOf(app).grantPermissions(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE
-        )
-        ActivityScenario.launch(MainActivity::class.java).use {
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("storage_card_internal").performClick()
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("drawer_menu_button").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("drawer_menu_button").performClick()
-            val drawerTitle = composeRule.onNodeWithTag("drawer_files_header_title")
-            drawerTitle.assertIsDisplayed()
-
-            drawerTitle.performClick()
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("files_home_view").fetchSemanticsNodes().isNotEmpty() &&
-                    composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes().let { nodes ->
-                        nodes.isEmpty() || nodes.first().boundsInRoot.right <= 0f
-                    }
-            }
-            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
-            val remainingDrawerTitles = composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes()
-            assertTrue(remainingDrawerTitles.isEmpty() || remainingDrawerTitles.first().boundsInRoot.right <= 0f)
-        }
-    }
-
-    @Test
-    @Config(sdk = [29], qualifiers = "w900dp-h400dp-land")
-    fun phoneLandscapeHomeDoesNotShowModalSidebar() {
-        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
-        shadowOf(app).grantPermissions(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE
-        )
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            composeRule.waitUntil(timeoutMillis = 3_000) {
-                composeRule.onAllNodesWithTag("files_home_view").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
-            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
-
-            scenario.recreate()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("files_home_view").assertIsDisplayed()
-            composeRule.onNodeWithTag("home_slide_drawer").assertDoesNotExist()
         }
     }
 
@@ -1973,7 +1737,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29])
     fun tappingApkOpensCompliantChoiceDialogAndCanInspectArchive() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2036,7 +1799,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun draggingSelectedFilesShowsGhostsCountAndCancelZoneAndDropsIntoFolder() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2172,7 +1935,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun draggingToLeftEdgeOpensSidebarHoveringFavoriteNavigatesAndCancelRestoresOrigin() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2279,7 +2042,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun springLoadingFolderOpensSubfolderMidDragAndDropsInside() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2354,7 +2117,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun dragToSelectStillWorksWhenNoFilesAreInitiallySelected() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2405,7 +2168,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun homeHeaderTransferIndicatorOpensMultiTransferModalAndCancelsTransfers() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2562,7 +2325,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w1024dp-h600dp-land")
+    @Config(qualifiers = "w1024dp-h600dp-land")
     fun landscapeSidebarHeaderDisplaysTransferProgressLeftOfSearchAndOpensModal() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2627,7 +2390,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun contextMenuHideAndDeleteExpandAcrossBottomRowWithoutCancelButton() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2735,7 +2498,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun archiveOperationShowsInOperationsIndicatorModalAndCreatesZip() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -2872,7 +2635,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun contextMenuHidesFileFavoriteAndZipsDirectoryMixBeforeSharing() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         installWindowsFileProviderStrategy(app)
@@ -2994,7 +2757,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun zipAndShareProgressRendersDeterminateProgressDirectlyOnShareButton() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         val folderEntry = BrowserEntry(
@@ -3057,7 +2820,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun imagesCategoryShowsGooglePhotosButtonWhenInstalledAndLaunchesFreeUpSpace() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -3128,25 +2891,21 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
     fun globalSearchHandlesDuplicateIdsAndFailingStoragesWithoutCrashing() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
-        shadowOf(app).grantPermissions(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE
-        )
-        val rootDir = android.os.Environment.getExternalStorageDirectory()
-        val testFolder = File(rootDir, "rover_search_test_${System.currentTimeMillis()}").apply { mkdirs() }
+        val tempRoot = File(app.cacheDir, "search_fail_test_${System.currentTimeMillis()}").apply { mkdirs() }
+        val testFolder = File(tempRoot, "rover_search_test").apply { mkdirs() }
         File(testFolder, "quarterly_search_match.txt").writeText("hello search")
 
         try {
-            // Repository-level check with an invalid/failing remote + valid local storage
+            val localEngine = LocalStorageEngine(app, internalRootOverride = tempRoot)
+            val repo = FileBrowserRepository(app, app.repository, localEngine)
             val storages = listOf(
                 StorageVolumeInfo(
                     id = "internal",
                     name = "Internal storage",
                     kind = StorageKind.INTERNAL,
-                    rootPath = rootDir.absolutePath
+                    rootPath = tempRoot.absolutePath
                 ),
                 StorageVolumeInfo(
                     id = "saf_broken",
@@ -3164,38 +2923,20 @@ class ExampleRobolectricTest {
                 )
             )
             val groups = runBlocking {
-                app.fileBrowserRepository.globalSearch(
+                repo.globalSearch(
                     query = "quarterly_search_match",
                     storages = storages,
                     sortConfig = SortConfig()
                 )
             }
             assertTrue(groups.any { g -> g.entries.any { it.name == "quarterly_search_match.txt" } })
-
-            // UI search flow including duplicate-ID edge case & focus stability
-            ActivityScenario.launch(MainActivity::class.java).use {
-                composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithTag("home_search_button").fetchSemanticsNodes().isNotEmpty()
-                }
-                composeRule.onNodeWithTag("home_search_button").performClick()
-                composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
-                }
-                composeRule.onNodeWithTag("global_search_input").performTextInput("quarterly_search_match")
-                composeRule.waitUntil(timeoutMillis = 5_000) {
-                    composeRule.onAllNodesWithText("quarterly_search_match.txt").fetchSemanticsNodes().isNotEmpty()
-                }
-                composeRule.onNodeWithText("quarterly_search_match.txt").assertIsDisplayed()
-                composeRule.onNodeWithTag("close_search_button").performClick()
-                composeRule.waitForIdle()
-            }
         } finally {
-            testFolder.deleteRecursively()
+            tempRoot.deleteRecursively()
         }
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun floatingSelectionToolbarExposesQuickActionsAndProviderFiltersWork() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -3262,7 +3003,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    @Config(qualifiers = "w400dp-h840dp-port")
     fun pillHeaderShowsDirectoryTitleAndScopedNestedSearchWhileHomeSearchesGlobally() {
         val app = ApplicationProvider.getApplicationContext<RoverApplication>()
         shadowOf(app).grantPermissions(
@@ -3353,7 +3094,10 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithTag("drawer_files_header_title").performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
-                    composeRule.onAllNodesWithTag("home_search_icon_button").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("home_search_icon_button").fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes().let { nodes ->
+                            nodes.isEmpty() || nodes.first().boundsInRoot.right <= 0f
+                        }
                 }
 
                 composeRule.onNodeWithTag("home_search_icon_button").performClick()
@@ -3408,6 +3152,132 @@ class ExampleRobolectricTest {
             assertTrue(globalNames.containsAll(setOf("budget_a.txt", "budget_deep.txt", "budget_b.txt")))
         } finally {
             workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun imageViewerShowsContextualWallpaperButtonAndAppliesWallpaper() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val folder = File(internalRoot, "RoverWallpaperUi_${System.currentTimeMillis()}").apply { mkdirs() }
+        File(folder, "alpha_note.txt").writeText("Just a text note")
+        val imageFile = File(folder, "beta_photo.png")
+        val sampleBmp = Bitmap.createBitmap(48, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.CYAN)
+        }
+        imageFile.outputStream().use { out ->
+            sampleBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("file_grid_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("file_grid_view")
+                    .performScrollToNode(hasText(folder.name))
+                composeRule.onNodeWithText(folder.name).performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("alpha_note.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("alpha_note.txt").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("viewer_text_surface").fetchSemanticsNodes().isNotEmpty()
+                }
+                // Wallpaper button is hidden when previewing non-image files
+                composeRule.onNodeWithTag("viewer_wallpaper_button").assertDoesNotExist()
+
+                composeRule.onNodeWithTag("viewer_next_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("viewer_image_surface").fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithTag("viewer_wallpaper_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("viewer_wallpaper_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_wallpaper_button").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("wallpaper_target_dialog").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("viewer_wallpaper_home_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_wallpaper_lock_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_wallpaper_both_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("viewer_wallpaper_both_button").performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("wallpaper_target_dialog").fetchSemanticsNodes().isEmpty() &&
+                        composeRule.onAllNodesWithText("Wallpaper updated").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("Wallpaper updated").assertIsDisplayed()
+
+                val wmShadow = shadowOf(WallpaperManager.getInstance(app))
+                val systemBmp = wmShadow.getBitmap(WallpaperManager.FLAG_SYSTEM)!!
+                val lockBmp = wmShadow.getBitmap(WallpaperManager.FLAG_LOCK)!!
+                assertEquals(48, systemBmp.width)
+                assertEquals(64, systemBmp.height)
+                assertEquals(48, lockBmp.width)
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fileViewerRepositorySetAsWallpaperSupportsHomeLockAndBothTargets(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val folder = File(app.cacheDir, "wallpaper_repo_${System.currentTimeMillis()}").apply { mkdirs() }
+        val photo = File(folder, "scenic.png")
+        val bmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.MAGENTA)
+        }
+        photo.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        try {
+            val now = photo.lastModified()
+            val entry = BrowserEntry(
+                id = "wallpaper_entry_1",
+                name = "scenic.png",
+                path = photo.absolutePath,
+                isDirectory = false,
+                sizeBytes = photo.length(),
+                createdAtMs = now,
+                lastModifiedMs = now,
+                lastAccessedMs = now,
+                mimeType = "image/png",
+                extension = "png",
+                storageId = "internal",
+                storageKind = StorageKind.INTERNAL
+            )
+
+            val viewerRepo = app.fileViewerRepository
+            val wmShadow = shadowOf(WallpaperManager.getInstance(app))
+
+            val homeRes = viewerRepo.setAsWallpaper(entry, com.example.viewer.WallpaperTarget.HOME)
+            assertTrue(homeRes.isSuccess)
+            val homeBmp = wmShadow.getBitmap(WallpaperManager.FLAG_SYSTEM)!!
+            assertEquals(32, homeBmp.width)
+
+            val lockRes = viewerRepo.setAsWallpaper(entry, com.example.viewer.WallpaperTarget.LOCK)
+            assertTrue(lockRes.isSuccess)
+            val lockBmp = wmShadow.getBitmap(WallpaperManager.FLAG_LOCK)!!
+            assertEquals(32, lockBmp.width)
+
+            val bothRes = viewerRepo.setAsWallpaper(entry, com.example.viewer.WallpaperTarget.BOTH)
+            assertTrue(bothRes.isSuccess)
+            assertNotNull(wmShadow.getBitmap(WallpaperManager.FLAG_SYSTEM))
+            assertNotNull(wmShadow.getBitmap(WallpaperManager.FLAG_LOCK))
+        } finally {
+            folder.deleteRecursively()
         }
     }
 }

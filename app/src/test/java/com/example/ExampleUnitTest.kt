@@ -9,6 +9,8 @@ import com.example.model.HiddenItem
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.model.isSystemUtilityFileName
+import com.example.rclone.LocalTunnelProxy
+import com.example.rclone.RcloneEngine
 import com.example.transfer.ActiveTransferInfo
 import com.example.transfer.ActiveTransferTracker
 import com.example.transfer.formatTransferEndpointLabel
@@ -19,10 +21,16 @@ import com.example.ui.components.canDropEntriesIntoDirectory
 import com.example.ui.components.computeStorageUsageFraction
 import com.example.ui.components.filterDroppableEntries
 import com.example.ui.components.formatStorageCompactGb
+import com.example.ui.components.formatStorageUsageLine
 import com.example.ui.computeNavigationDrawerState
 import com.example.ui.screens.shouldUsePersistentSidebar
+import com.example.viewer.ViewerContentKind
+import com.example.viewer.ViewerFormatDetector
 import org.junit.Assert.*
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.UUID
 
 /**
@@ -61,11 +69,6 @@ class ExampleUnitTest {
     assertTrue(isSystemUtilityFileName("._photo.jpg", isDirectory = false))
     assertFalse(isSystemUtilityFileName("desktop.ini", isDirectory = true))
     assertFalse(isSystemUtilityFileName("desktop.ini.backup", isDirectory = false))
-  }
-
-  @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
   }
 
   @Test
@@ -409,5 +412,107 @@ class ExampleUnitTest {
     tracker.updateProgress(workId, completed = 1, total = 2, currentEntryIndex = 0)
     assertEquals("Trip.zip", tracker.transfers.value.single().primaryLabel)
     assertEquals(0.5f, tracker.transfers.value.single().progressFraction!!, 0.001f)
+  }
+
+  @Test
+  fun missingStorageMetricsDoNotProducePlaceholderTextOrProgress() {
+    val storage = StorageVolumeInfo(
+      id = "remote:unknown-quota",
+      name = "Unknown quota",
+      kind = StorageKind.REMOTE
+    )
+
+    assertNull(formatStorageUsageLine(storage))
+    assertNull(formatStorageCompactGb(storage))
+    assertNull(computeStorageUsageFraction(storage))
+  }
+
+  @Test
+  fun rcloneAuthUrlExtractorSkipsRedirectNoticeAndCapturesAuthEndpoint() {
+    val redirectNotice =
+      "2026/11/28 16:03:40 NOTICE: Make sure your Redirect URL is set to \"http://127.0.0.1:53682/\" in your custom config."
+    val authLinkLine =
+      "2026/11/28 16:03:40 NOTICE: If your browser doesn't open automatically go to the following link: http://127.0.0.1:53682/auth?state=abc_123-XYZ"
+
+    assertNull(RcloneEngine.extractAuthorizeLaunchUrl(redirectNotice))
+    assertEquals(
+      "http://127.0.0.1:53682/auth?state=abc_123-XYZ",
+      RcloneEngine.extractAuthorizeLaunchUrl(authLinkLine)
+    )
+  }
+
+  @Test
+  fun localTunnelProxyRelaysConnectTraffic() {
+    val echoServer = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+    val echoThread = Thread {
+      echoServer.accept().use { sock ->
+        val buf = ByteArray(64)
+        val n = sock.getInputStream().read(buf)
+        if (n > 0) {
+          sock.getOutputStream().write(buf, 0, n)
+          sock.getOutputStream().flush()
+        }
+      }
+    }.apply { isDaemon = true; start() }
+
+    val proxy = LocalTunnelProxy()
+    try {
+      val proxyPort = proxy.ensureStarted()
+      Socket("127.0.0.1", proxyPort).use { client ->
+        client.soTimeout = 5_000
+        val out = client.getOutputStream()
+        val input = client.getInputStream()
+        val req = "CONNECT 127.0.0.1:${echoServer.localPort} HTTP/1.1\r\nHost: 127.0.0.1:${echoServer.localPort}\r\n\r\n"
+        out.write(req.toByteArray(Charsets.US_ASCII))
+        out.flush()
+
+        val statusBuf = ByteArray(128)
+        val statusLen = input.read(statusBuf)
+        val statusStr = String(statusBuf, 0, statusLen, Charsets.US_ASCII)
+        assertTrue(statusStr.startsWith("HTTP/1.1 200"))
+
+        val payload = "box-oauth-payload".toByteArray(Charsets.UTF_8)
+        out.write(payload)
+        out.flush()
+
+        val replyBuf = ByteArray(64)
+        val replyLen = input.read(replyBuf)
+        assertEquals("box-oauth-payload", String(replyBuf, 0, replyLen, Charsets.UTF_8))
+      }
+    } finally {
+      proxy.stop()
+      runCatching { echoServer.close() }
+      echoThread.join(1000)
+    }
+  }
+
+  @Test
+  fun viewerFormatDetectorClassifiesMediaDocumentsArchivesAndFallback() {
+    fun entry(name: String, mime: String = "*/*", ext: String = name.substringAfterLast('.', "")) =
+      BrowserEntry(
+        id = "local:/tmp/$name",
+        name = name,
+        path = "/tmp/$name",
+        isDirectory = false,
+        sizeBytes = 128L,
+        createdAtMs = 1L,
+        lastModifiedMs = 1L,
+        lastAccessedMs = 1L,
+        mimeType = mime,
+        extension = ext,
+        storageId = "local_internal",
+        storageKind = StorageKind.INTERNAL
+      )
+
+    assertEquals(ViewerContentKind.IMAGE, ViewerFormatDetector.classify(entry("photo.jpg", "image/jpeg")))
+    assertEquals(ViewerContentKind.IMAGE, ViewerFormatDetector.classify(entry("poster.webp")))
+    assertEquals(ViewerContentKind.VIDEO, ViewerFormatDetector.classify(entry("clip.mp4", "video/mp4")))
+    assertEquals(ViewerContentKind.AUDIO, ViewerFormatDetector.classify(entry("track.flac", "audio/flac")))
+    assertEquals(ViewerContentKind.PDF, ViewerFormatDetector.classify(entry("manual.pdf", "application/pdf")))
+    assertEquals(ViewerContentKind.TEXT, ViewerFormatDetector.classify(entry("config.json")))
+    assertEquals(ViewerContentKind.TEXT, ViewerFormatDetector.classify(entry("README", "application/octet-stream", "")))
+    assertEquals(ViewerContentKind.ARCHIVE, ViewerFormatDetector.classify(entry("bundle.zip")))
+    assertEquals(ViewerContentKind.ARCHIVE, ViewerFormatDetector.classify(entry("backup.tar.gz", "application/octet-stream", "gz")))
+    assertEquals(ViewerContentKind.UNSUPPORTED, ViewerFormatDetector.classify(entry("blueprint.dwg", "application/octet-stream")))
   }
 }

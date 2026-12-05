@@ -43,4 +43,16 @@
     <string name="active_transfers_cd_one">1 operation in progress</string>
     <string name="active_transfers_cd_many">%1$d operations in progress</string>
     <string name="cancel_transfer_cd">Cancel operation</string>
+
+    <!-- File Preview Wallpaper -->
+    <string name="set_as_wallpaper">Set as wallpaper</string>
+    <string name="wallpaper_dialog_subtitle">Choose where to apply this image.</string>
+    <string name="wallpaper_home_screen">Home screen</string>
+    <string name="wallpaper_lock_screen">Lock screen</string>
+    <string name="wallpaper_both_screens">Home &amp; lock screens</string>
+    <string name="wallpaper_system_crop">Crop with system tool</string>
+    <string name="wallpaper_updated_home">Home screen wallpaper updated</string>
+    <string name="wallpaper_updated_lock">Lock screen wallpaper updated</string>
+    <string name="wallpaper_updated_both">Wallpaper updated</string>
+    <string name="wallpaper_update_failed">Unable to set wallpaper</string>
 </resources>
