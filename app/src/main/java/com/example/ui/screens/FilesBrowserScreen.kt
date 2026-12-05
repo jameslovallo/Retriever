@@ -1962,7 +1962,7 @@ private fun HomeSectionCard(
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (isActive || isDragDropHovered) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (isActive || isDragDropHovered) {
                             MaterialTheme.colorScheme.primary
@@ -1978,7 +1978,7 @@ private fun HomeSectionCard(
                     if (usageCompactText != null) {
                         Text(
                             text = usageCompactText,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = meterColor,
                             textAlign = TextAlign.End,
                             maxLines = 1,
@@ -2041,9 +2041,9 @@ private fun SectionHeaderRow(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag(titleTag)
         )
         Box(
