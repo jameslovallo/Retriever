@@ -42,13 +42,33 @@ jobs:
             printf "VERSION_MAJOR=1\nVERSION_MINOR=0\nVERSION_PATCH=0\nVERSION_CODE=1\n" > version.properties
           fi
 
+          git fetch --tags --force --quiet || true
+
           MAJOR=$(grep '^VERSION_MAJOR=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
           MINOR=$(grep '^VERSION_MINOR=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
           PATCH=$(grep '^VERSION_PATCH=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
           CODE=$(grep '^VERSION_CODE=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
 
-          NEW_PATCH=$((PATCH + 1))
-          NEW_CODE=$((CODE + 1))
+          MAX_TAG_PATCH=$(git tag -l "v${MAJOR}.${MINOR}.*" \
+            | sed -n "s/^v${MAJOR}\.${MINOR}\.\([0-9][0-9]*\)$/\1/p" \
+            | sort -n \
+            | tail -n 1)
+
+          BASE_PATCH="$PATCH"
+          if [ -n "$MAX_TAG_PATCH" ] && [ "$MAX_TAG_PATCH" -gt "$BASE_PATCH" ]; then
+            BASE_PATCH="$MAX_TAG_PATCH"
+          fi
+
+          NEW_PATCH=$((BASE_PATCH + 1))
+          while git rev-parse "refs/tags/v${MAJOR}.${MINOR}.${NEW_PATCH}" >/dev/null 2>&1; do
+            NEW_PATCH=$((NEW_PATCH + 1))
+          done
+
+          DELTA=$((NEW_PATCH - PATCH))
+          if [ "$DELTA" -lt 1 ]; then
+            DELTA=1
+          fi
+          NEW_CODE=$((CODE + DELTA))
           NEW_VERSION="${MAJOR}.${MINOR}.${NEW_PATCH}"
 
           printf "# Semantic Versioning source of truth shared by GitHub Releases and Google Play.\n# Each CI build increments VERSION_PATCH by 1 (+0.0.1) and VERSION_CODE by 1.\nVERSION_MAJOR=%s\nVERSION_MINOR=%s\nVERSION_PATCH=%s\nVERSION_CODE=%s\n" \
