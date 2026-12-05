@@ -1962,7 +1962,7 @@ private fun HomeSectionCard(
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (isActive || isDragDropHovered) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (isActive || isDragDropHovered) {
                             MaterialTheme.colorScheme.primary
@@ -1978,7 +1978,7 @@ private fun HomeSectionCard(
                     if (usageCompactText != null) {
                         Text(
                             text = usageCompactText,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             color = meterColor,
                             textAlign = TextAlign.End,
                             maxLines = 1,
