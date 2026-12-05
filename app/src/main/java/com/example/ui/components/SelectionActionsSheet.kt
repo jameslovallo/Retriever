@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
@@ -44,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,11 +56,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -108,11 +114,25 @@ fun SelectionActionsSheet(
     val zipActionIcon = ImageVector.vectorResource(R.drawable.folder_zip_24)
 
     var isEditingTitle by remember(selectionKey) { mutableStateOf(false) }
-    var editedTitle by remember(single?.id) { mutableStateOf(single?.name.orEmpty()) }
+    var editedTitle by remember(single?.id) { mutableStateOf(TextFieldValue(single?.name.orEmpty())) }
     val titleFocusRequester = remember { FocusRequester() }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val titleSelectionColors = remember(primaryColor) {
+        TextSelectionColors(
+            handleColor = primaryColor,
+            backgroundColor = primaryColor.copy(alpha = 0.4f)
+        )
+    }
 
     LaunchedEffect(isEditingTitle) {
-        if (isEditingTitle) titleFocusRequester.requestFocus()
+        if (isEditingTitle) {
+            single?.let { entry ->
+                editedTitle = editedTitle.copy(
+                    selection = TextRange(0, renameSelectionEnd(entry))
+                )
+            }
+            titleFocusRequester.requestFocus()
+        }
     }
 
     fun dismissSheet() {
@@ -124,11 +144,11 @@ fun SelectionActionsSheet(
 
     fun saveTitle() {
         val entry = single ?: return
-        if (editedTitle.isBlank()) return
+        if (editedTitle.text.isBlank()) return
         isEditingTitle = false
-        if (editedTitle != entry.name) {
+        if (editedTitle.text != entry.name) {
             dismissSheet()
-            onRenameSingle(editedTitle)
+            onRenameSingle(editedTitle.text)
         }
     }
 
@@ -173,20 +193,25 @@ fun SelectionActionsSheet(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (isEditingTitle) {
-                            BasicTextField(
-                                value = editedTitle,
-                                onValueChange = { editedTitle = it },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.titleMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { saveTitle() }),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(titleFocusRequester)
-                                    .testTag("action_title_input")
-                            )
+                            CompositionLocalProvider(
+                                LocalTextSelectionColors provides titleSelectionColors
+                            ) {
+                                BasicTextField(
+                                    value = editedTitle,
+                                    onValueChange = { editedTitle = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { saveTitle() }),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(titleFocusRequester)
+                                        .testTag("action_title_input")
+                                )
+                            }
                         } else {
                             Text(
                                 text = single.name,
@@ -198,7 +223,13 @@ fun SelectionActionsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !isZipSharing) {
-                                        editedTitle = single.name
+                                        editedTitle = TextFieldValue(
+                                            text = single.name,
+                                            selection = TextRange(
+                                                0,
+                                                renameSelectionEnd(single)
+                                            )
+                                        )
                                         isEditingTitle = true
                                     }
                                     .testTag("action_header_title")
@@ -220,7 +251,7 @@ fun SelectionActionsSheet(
                         IconButton(
                             enabled = !isZipSharing,
                             onClick = {
-                                editedTitle = single.name
+                                editedTitle = TextFieldValue(single.name)
                                 isEditingTitle = false
                             },
                             modifier = Modifier.testTag("action_title_cancel")
@@ -229,7 +260,7 @@ fun SelectionActionsSheet(
                         }
                         IconButton(
                             onClick = { saveTitle() },
-                            enabled = !isZipSharing && editedTitle.isNotBlank(),
+                            enabled = !isZipSharing && editedTitle.text.isNotBlank(),
                             modifier = Modifier.testTag("action_title_save")
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = "Save name")
@@ -456,6 +487,13 @@ fun SelectionActionsSheet(
             }
         }
     }
+}
+
+private fun renameSelectionEnd(entry: BrowserEntry): Int {
+    if (entry.isDirectory) return entry.name.length
+    val dotIndex = entry.name.lastIndexOf('.')
+    // Keep the whole name selected for dotfiles (e.g. ".nomedia") or names without an extension.
+    return if (dotIndex > 0) dotIndex else entry.name.length
 }
 
 private fun formatSingleSelectionSubtitle(entry: BrowserEntry): String {
