@@ -170,7 +170,7 @@ fun VolumeManageSheet(
                         )
                         ModalActionButton(
                             icon = Icons.Rounded.DeleteOutline,
-                            label = "Remove Mounted Volume",
+                            label = "Remove",
                             destructive = true,
                             connectedPosition = ConnectedButtonPosition.END,
                             testTag = "manage_remove_volume",

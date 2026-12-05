@@ -783,8 +783,8 @@ fun FilesBrowserScreen(
                                     FilledTonalIconButton(
                                         onClick = { launchGooglePhotosFreeUpSpace(context) },
                                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = MaterialTheme.colorScheme.onSurface
                                         ),
                                         modifier = Modifier
                                             .padding(end = 4.dp)
