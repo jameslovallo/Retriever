@@ -146,12 +146,15 @@ class LocalStorageEngine(
         storage: StorageVolumeInfo,
         query: String,
         limit: Int = 120,
-        showHidden: Boolean = false
+        showHidden: Boolean = false,
+        relativePath: String = ""
     ): List<BrowserEntry> {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return emptyList()
         val root = File(storage.rootPath)
-        if (!root.exists() || !root.isDirectory) return emptyList()
+        val cleanRel = relativePath.trim('/')
+        val startDir = if (cleanRel.isEmpty()) root else File(root, cleanRel)
+        if (!startDir.exists() || !startDir.isDirectory) return emptyList()
 
         val matches = mutableListOf<BrowserEntry>()
         val visited = HashSet<String>()
@@ -161,11 +164,12 @@ class LocalStorageEngine(
             val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
             if (!visited.add(canon)) return
             val skipDir = runCatching {
-                dir != root && (File(dir, ".nomedia").exists() || (!showHidden && isHiddenOrSystemEntry(dir.name, dir.isHidden)))
+                dir != startDir && (File(dir, ".nomedia").exists() || (!showHidden && isHiddenOrSystemEntry(dir.name, dir.isHidden)))
             }.getOrDefault(true)
             if (skipDir) return
-            if (relPrefix.equals("Android/data", ignoreCase = true) ||
-                relPrefix.equals("Android/obb", ignoreCase = true)
+            if (dir != startDir &&
+                (relPrefix.equals("Android/data", ignoreCase = true) ||
+                    relPrefix.equals("Android/obb", ignoreCase = true))
             ) {
                 return
             }
@@ -190,7 +194,7 @@ class LocalStorageEngine(
             }
         }
 
-        runCatching { walk(root, "", 0) }
+        runCatching { walk(startDir, cleanRel, 0) }
         return matches
     }
 

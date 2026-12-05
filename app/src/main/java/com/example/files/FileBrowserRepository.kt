@@ -78,6 +78,98 @@ class FileBrowserRepository(
         return internal + external + remoteVolumes
     }
 
+    suspend fun searchInLocation(
+        query: String,
+        location: BrowserLocation,
+        storages: List<StorageVolumeInfo>,
+        sortConfig: SortConfig,
+        showHidden: Boolean = false
+    ): List<SearchStorageGroup> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return@withContext emptyList()
+        when (location) {
+            is BrowserLocation.Home -> {
+                globalSearch(cleanQuery, storages, sortConfig, showHidden)
+            }
+            is BrowserLocation.Category -> {
+                val internalStorage = storages.firstOrNull { it.kind == StorageKind.INTERNAL }
+                    ?: localEngine.listLocalStorages().firstOrNull()
+                    ?: return@withContext emptyList()
+                val raw = try {
+                    localEngine.scanCategoryInternal(location.shortcut)
+                        .filter { entry ->
+                            entry.name.contains(cleanQuery, ignoreCase = true) &&
+                                (showHidden || !LocalStorageEngine.isHiddenOrSystemEntry(entry.name))
+                        }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                val visibleRaw = raw
+                    .filterNot { it.isSystemUtilityFile }
+                    .distinctBy { it.id }
+                if (visibleRaw.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(
+                        SearchStorageGroup(
+                            storage = internalStorage,
+                            entries = sortEntries(visibleRaw, sortConfig, foldersFirst = false)
+                        )
+                    )
+                }
+            }
+            is BrowserLocation.Directory -> {
+                val storage = location.storage
+                val raw: List<BrowserEntry> = try {
+                    when (storage.kind) {
+                        StorageKind.INTERNAL, StorageKind.EXTERNAL -> {
+                            localEngine.searchLocalStorage(
+                                storage = storage,
+                                query = cleanQuery,
+                                showHidden = showHidden,
+                                relativePath = location.relativePath
+                            )
+                        }
+                        StorageKind.REMOTE -> {
+                            val remoteId = storage.remoteId ?: return@withContext emptyList()
+                            val cleanRel = location.relativePath.trim('/')
+                            if (cleanRel.isEmpty()) {
+                                searchRemoteFromRoot(storage, remoteId, cleanQuery, showHidden)
+                            } else {
+                                searchRemoteDirectoryTree(storage, remoteId, cleanRel, cleanQuery, showHidden)
+                            }
+                        }
+                        StorageKind.SAF_TREE -> {
+                            val treeUri = storage.treeUri ?: return@withContext emptyList()
+                            val startDocId = location.safTrail.lastOrNull()?.first
+                                ?: location.relativePath.takeIf { it.isNotBlank() }
+                            searchSafTreeRecursive(treeUri, startDocId, storage.id, cleanQuery, showHidden)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                val visibleRaw = raw
+                    .filterNot { it.isSystemUtilityFile }
+                    .distinctBy { it.id }
+                if (visibleRaw.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(
+                        SearchStorageGroup(
+                            storage = storage,
+                            entries = sortEntries(visibleRaw, sortConfig, foldersFirst = true)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     suspend fun globalSearch(
         query: String,
         storages: List<StorageVolumeInfo>,
@@ -96,44 +188,11 @@ class FileBrowserRepository(
                     }
                     StorageKind.REMOTE -> {
                         val remoteId = storage.remoteId ?: return@mapNotNull null
-                        val cachedOrDrive = remoteRepository.searchSafDocumentsSync(remoteId, cleanQuery)
-                        val remoteEntries = if (cachedOrDrive.isNotEmpty()) {
-                            cachedOrDrive
-                        } else {
-                            remoteRepository.listSafChildrenSync("$remoteId:").filter {
-                                it.name.contains(cleanQuery, ignoreCase = true)
-                            }
-                        }
-                        remoteEntries.mapNotNull { item ->
-                            if (!showHidden && isHiddenPathOrName(item.name, item.path)) {
-                                return@mapNotNull null
-                            }
-                            val ext = if (item.isDirectory) "" else item.name.substringAfterLast('.', "").lowercase(Locale.US)
-                            BrowserEntry(
-                                id = item.documentId,
-                                name = item.name,
-                                path = item.path,
-                                isDirectory = item.isDirectory,
-                                sizeBytes = item.sizeBytes,
-                                createdAtMs = item.lastModifiedMs,
-                                lastModifiedMs = item.lastModifiedMs,
-                                lastAccessedMs = item.lastModifiedMs,
-                                mimeType = if (item.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else item.mimeType,
-                                extension = ext,
-                                storageId = storage.id,
-                                storageKind = StorageKind.REMOTE,
-                                remoteId = remoteId,
-                                childCount = null
-                            )
-                        }
+                        searchRemoteFromRoot(storage, remoteId, cleanQuery, showHidden)
                     }
                     StorageKind.SAF_TREE -> {
                         val treeUri = storage.treeUri ?: return@mapNotNull null
-                        SafDriveBridge.listTreeChildren(context, treeUri, null, storage.id)
-                            .filter {
-                                it.name.contains(cleanQuery, ignoreCase = true) &&
-                                    (showHidden || !LocalStorageEngine.isHiddenOrSystemEntry(it.name))
-                            }
+                        searchSafTreeRecursive(treeUri, null, storage.id, cleanQuery, showHidden)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -150,6 +209,133 @@ class FileBrowserRepository(
                 entries = sortEntries(visibleRaw, sortConfig, foldersFirst = true)
             )
         }
+    }
+
+    private fun searchRemoteFromRoot(
+        storage: StorageVolumeInfo,
+        remoteId: String,
+        cleanQuery: String,
+        showHidden: Boolean
+    ): List<BrowserEntry> {
+        val cachedOrDrive = remoteRepository.searchSafDocumentsSync(remoteId, cleanQuery)
+        val remoteEntries = if (cachedOrDrive.isNotEmpty()) {
+            cachedOrDrive
+        } else {
+            remoteRepository.listSafChildrenSync("$remoteId:").filter {
+                it.name.contains(cleanQuery, ignoreCase = true)
+            }
+        }
+        return remoteEntries.mapNotNull { item ->
+            if (!showHidden && isHiddenPathOrName(item.name, item.path)) {
+                return@mapNotNull null
+            }
+            remoteItemToBrowserEntry(item, storage, remoteId)
+        }
+    }
+
+    private suspend fun searchRemoteDirectoryTree(
+        storage: StorageVolumeInfo,
+        remoteId: String,
+        startRelPath: String,
+        cleanQuery: String,
+        showHidden: Boolean
+    ): List<BrowserEntry> {
+        val cleanStart = startRelPath.trim('/')
+        val queue = ArrayDeque<Pair<String, Int>>()
+        val visited = HashSet<String>()
+        val results = mutableListOf<BrowserEntry>()
+        val seenIds = HashSet<String>()
+        queue.add(cleanStart to 0)
+
+        while (queue.isNotEmpty() && visited.size < 35 && results.size < 150) {
+            currentCoroutineContext().ensureActive()
+            val (dirRel, depth) = queue.removeFirst()
+            if (!visited.add(dirRel)) continue
+            val children = remoteRepository.listSafChildrenSync("$remoteId:$dirRel")
+            for (item in children) {
+                if (!showHidden && LocalStorageEngine.isHiddenOrSystemEntry(item.name)) {
+                    continue
+                }
+                if (item.name.contains(cleanQuery, ignoreCase = true) && seenIds.add(item.documentId)) {
+                    results.add(remoteItemToBrowserEntry(item, storage, remoteId))
+                }
+                if (item.isDirectory && depth < 4 && visited.size < 35) {
+                    val childRel = item.path.trim('/')
+                    if (childRel.isNotEmpty() && childRel !in visited) {
+                        queue.add(childRel to (depth + 1))
+                    }
+                }
+            }
+        }
+
+        val prefix = "$cleanStart/"
+        val indexedMatches = remoteRepository.searchSafDocumentsSync(remoteId, cleanQuery)
+        for (item in indexedMatches) {
+            val itemPath = item.path.replace('\\', '/').trim('/')
+            val relSuffix = itemPath.removePrefix(prefix)
+            val underSubdir = itemPath.startsWith(prefix, ignoreCase = false) && relSuffix.isNotEmpty()
+            if (!underSubdir) continue
+            if (!showHidden && isHiddenPathOrName(item.name, relSuffix)) continue
+            if (seenIds.add(item.documentId)) {
+                results.add(remoteItemToBrowserEntry(item, storage, remoteId))
+            }
+        }
+        return results
+    }
+
+    private fun remoteItemToBrowserEntry(
+        item: com.example.model.RemoteFileItem,
+        storage: StorageVolumeInfo,
+        remoteId: String
+    ): BrowserEntry {
+        val ext = if (item.isDirectory) "" else item.name.substringAfterLast('.', "").lowercase(Locale.US)
+        return BrowserEntry(
+            id = item.documentId,
+            name = item.name,
+            path = item.path,
+            isDirectory = item.isDirectory,
+            sizeBytes = item.sizeBytes,
+            createdAtMs = item.lastModifiedMs,
+            lastModifiedMs = item.lastModifiedMs,
+            lastAccessedMs = item.lastModifiedMs,
+            mimeType = if (item.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else item.mimeType,
+            extension = ext,
+            storageId = storage.id,
+            storageKind = StorageKind.REMOTE,
+            remoteId = remoteId,
+            childCount = null
+        )
+    }
+
+    private suspend fun searchSafTreeRecursive(
+        treeUri: String,
+        startDocId: String?,
+        storageId: String,
+        cleanQuery: String,
+        showHidden: Boolean
+    ): List<BrowserEntry> {
+        val queue = ArrayDeque<Pair<String?, Int>>()
+        val visited = HashSet<String>()
+        val results = mutableListOf<BrowserEntry>()
+        queue.add(startDocId to 0)
+
+        while (queue.isNotEmpty() && visited.size < 60 && results.size < 150) {
+            currentCoroutineContext().ensureActive()
+            val (docId, depth) = queue.removeFirst()
+            val visitKey = docId ?: "__root__"
+            if (!visited.add(visitKey)) continue
+            val children = SafDriveBridge.listTreeChildren(context, treeUri, docId, storageId)
+            for (child in children) {
+                if (!showHidden && LocalStorageEngine.isHiddenOrSystemEntry(child.name)) continue
+                if (child.name.contains(cleanQuery, ignoreCase = true)) {
+                    results.add(child)
+                }
+                if (child.isDirectory && depth < 6 && visited.size < 60) {
+                    queue.add(child.path to (depth + 1))
+                }
+            }
+        }
+        return results
     }
 
     suspend fun loadEntries(

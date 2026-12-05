@@ -217,6 +217,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSingleFile = viewModel::openSingleFile,
                             loadFolderChildren = viewModel::loadFolderPickerChildren,
                             onToggleGlobalSearchActive = viewModel::setGlobalSearchActive,
+                            onStartLocationSearch = viewModel::startLocationSearch,
                             onGlobalSearchQueryChange = viewModel::onGlobalSearchQueryChanged,
                             onUpdateDrawerWindowLayout = viewModel::updateDrawerWindowLayout,
                             onOpenModalDrawer = viewModel::openModalDrawer,

@@ -307,8 +307,12 @@ class ExampleRobolectricTest {
                 }
                 assertTrue(storageHeight < 76.dp)
 
-            // Tapping Edit on Storage heading opens the simplified storage list.
-            composeRule.onNodeWithTag("edit_remotes_button").performClick()
+                composeRule.onNodeWithTag("home_search_button").assertTextContains("Search files")
+                composeRule.onNodeWithTag("customize_shortcuts_button").assertTextContains("Edit")
+                composeRule.onNodeWithTag("edit_remotes_button").assertTextContains("Add")
+
+                // Tapping Add on Storage heading opens the simplified storage list.
+                composeRule.onNodeWithTag("edit_remotes_button").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("storages_sheet_title").assertTextEquals("Storage")
             composeRule.onNodeWithTag("import_rclone_config_button").assertIsDisplayed()
@@ -2498,9 +2502,14 @@ class ExampleRobolectricTest {
             }
             val indicatorBounds = composeRule.onNodeWithTag("home_transfer_progress_button").getBoundsInRoot()
             val searchBounds = composeRule.onNodeWithTag("home_search_button").getBoundsInRoot()
+            val sortBounds = composeRule.onNodeWithTag("home_sort_button").getBoundsInRoot()
             assertTrue(
-                "Expected transfer indicator ($indicatorBounds) to the left of search ($searchBounds)",
-                indicatorBounds.right <= searchBounds.left
+                "Expected search ($searchBounds) to the left of transfer indicator ($indicatorBounds)",
+                searchBounds.right <= indicatorBounds.left
+            )
+            assertTrue(
+                "Expected transfer indicator ($indicatorBounds) to the left of filter ($sortBounds)",
+                indicatorBounds.right <= sortBounds.left
             )
 
             composeRule.onNodeWithTag("home_transfer_progress_button").performClick()
@@ -2599,9 +2608,14 @@ class ExampleRobolectricTest {
             }
             val indicatorBounds = composeRule.onNodeWithTag("drawer_transfer_progress_button").getBoundsInRoot()
             val searchBounds = composeRule.onNodeWithTag("drawer_search_button").getBoundsInRoot()
+            val sortBounds = composeRule.onNodeWithTag("drawer_home_sort_button").getBoundsInRoot()
             assertTrue(
-                "Expected sidebar transfer indicator ($indicatorBounds) to the left of search ($searchBounds)",
-                indicatorBounds.right <= searchBounds.left
+                "Expected sidebar search ($searchBounds) to the left of transfer indicator ($indicatorBounds)",
+                searchBounds.right <= indicatorBounds.left
+            )
+            assertTrue(
+                "Expected sidebar transfer indicator ($indicatorBounds) to the left of filter ($sortBounds)",
+                indicatorBounds.right <= sortBounds.left
             )
 
             composeRule.onNodeWithTag("drawer_transfer_progress_button").performClick()
@@ -3242,6 +3256,156 @@ class ExampleRobolectricTest {
                 }
                 composeRule.onNodeWithText("Copy here").assertIsDisplayed()
             }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29], qualifiers = "w400dp-h840dp-port")
+    fun pillHeaderShowsDirectoryTitleAndScopedNestedSearchWhileHomeSearchesGlobally() {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "ScopedPill_${System.currentTimeMillis()}").apply { mkdirs() }
+        val scopedAlpha = File(workspace, "ScopedAlpha").apply { mkdirs() }
+        val nestedSub = File(scopedAlpha, "SubFolder").apply { mkdirs() }
+        val outsideBeta = File(workspace, "OutsideBeta").apply { mkdirs() }
+        File(scopedAlpha, "scoped_match_root.txt").writeText("root")
+        File(nestedSub, "scoped_match_nested.txt").writeText("nested")
+        File(outsideBeta, "scoped_match_outside.txt").writeText("outside")
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("storage_card_internal").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("home_search_icon_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("files_header_title").assertDoesNotExist()
+                composeRule.onNodeWithTag("home_search_button")
+                    .assertIsDisplayed()
+                    .assertTextContains("Search files")
+
+                // Open Internal storage -> header pill shows directory name and contextual controls
+                composeRule.onNodeWithTag("storage_card_internal").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("location_search_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("location_search_button")
+                    .assertIsDisplayed()
+                    .assertTextEquals("Internal storage")
+                composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("view_sort_button").assertIsDisplayed()
+
+                // Navigate into ScopedAlpha
+                composeRule.onNodeWithTag("file_grid_view").performScrollToNode(hasText(workspace.name))
+                composeRule.onNodeWithText(workspace.name).performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("ScopedAlpha").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("ScopedAlpha").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("scoped_match_root.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("location_search_button")
+                    .assertIsDisplayed()
+                    .assertTextEquals("ScopedAlpha")
+
+                // Selection incorporates select_all_button & clear_selection_button into the pill header
+                composeRule.onNodeWithText("scoped_match_root.txt").performTouchInput { longClick() }
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("select_all_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("select_all_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("clear_selection_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
+                composeRule.onNodeWithTag("clear_selection_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("location_search_button").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                // Tapping directory title enables search scoped to ScopedAlpha and nested folders
+                composeRule.onNodeWithTag("location_search_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("global_search_input").performTextInput("scoped_match")
+                composeRule.waitUntil(timeoutMillis = 4_000) {
+                    composeRule.onAllNodesWithText("scoped_match_nested.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("scoped_match_root.txt").assertIsDisplayed()
+                composeRule.onNodeWithText("scoped_match_nested.txt").assertIsDisplayed()
+                composeRule.onAllNodesWithText("scoped_match_outside.txt").fetchSemanticsNodes().let { nodes ->
+                    assertTrue("Scoped search must exclude sibling directory outside ScopedAlpha", nodes.isEmpty())
+                }
+
+                // Closing scoped search returns to ScopedAlpha; sidebar keeps Home button and returning Home searches globally
+                composeRule.onNodeWithTag("close_search_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("location_search_button").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("drawer_menu_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("drawer_files_header_title").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("drawer_files_header_title").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("home_search_icon_button").fetchSemanticsNodes().isNotEmpty()
+                }
+
+                composeRule.onNodeWithTag("home_search_icon_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 2_000) {
+                    composeRule.onAllNodesWithTag("global_search_input").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("global_search_input").performTextInput("scoped_match")
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    composeRule.onAllNodesWithText("scoped_match_outside.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("scoped_match_root.txt").assertIsDisplayed()
+                composeRule.onNodeWithText("scoped_match_nested.txt").assertIsDisplayed()
+                composeRule.onNodeWithText("scoped_match_outside.txt").assertIsDisplayed()
+            }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repositoryScopedSearchRestrictsToDirectoryAndNestedSubfolders(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val repo = app.fileBrowserRepository
+        val internalRoot = repo.localEngine.getInternalRoot()
+        val workspace = File(internalRoot, "RepoScope_${System.currentTimeMillis()}").apply { mkdirs() }
+        val branchA = File(workspace, "BranchA").apply { mkdirs() }
+        val deepA = File(branchA, "Deep/Inner").apply { mkdirs() }
+        val branchB = File(workspace, "BranchB").apply { mkdirs() }
+        File(branchA, "budget_a.txt").writeText("a")
+        File(deepA, "budget_deep.txt").writeText("deep")
+        File(branchB, "budget_b.txt").writeText("b")
+
+        try {
+            val internal = repo.listStorages(emptyList()).first { it.kind == StorageKind.INTERNAL }
+            val branchARel = branchA.relativeTo(internalRoot).path.replace(File.separatorChar, '/')
+            val scoped = repo.searchInLocation(
+                query = "budget",
+                location = BrowserLocation.Directory(internal, branchARel),
+                storages = listOf(internal),
+                sortConfig = SortConfig()
+            )
+            val scopedNames = scoped.flatMap { grp -> grp.entries.map { it.name } }.toSet()
+            assertEquals(setOf("budget_a.txt", "budget_deep.txt"), scopedNames)
+
+            val global = repo.searchInLocation(
+                query = "budget",
+                location = BrowserLocation.Home,
+                storages = listOf(internal),
+                sortConfig = SortConfig()
+            )
+            val globalNames = global.flatMap { grp -> grp.entries.map { it.name } }.toSet()
+            assertTrue(globalNames.containsAll(setOf("budget_a.txt", "budget_deep.txt", "budget_b.txt")))
         } finally {
             workspace.deleteRecursively()
         }

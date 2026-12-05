@@ -1,5 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,9 +38,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -49,6 +63,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.transfer.ActiveTransferInfo
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun HeaderTransferProgressButton(
@@ -59,7 +76,7 @@ fun HeaderTransferProgressButton(
     val totalItems = activeTransfers.sumOf { it.totalCount.coerceAtLeast(1) }
     val completedItems = activeTransfers.sumOf { it.completedCount.coerceAtLeast(0) }
     val aggregateFraction = if (totalItems > 0 && completedItems > 0) {
-        (completedItems.toFloat() / totalItems.toFloat()).coerceIn(0.05f, 1f)
+        (completedItems.toFloat() / totalItems.toFloat()).coerceIn(0.08f, 1f)
     } else {
         null
     }
@@ -69,43 +86,130 @@ fun HeaderTransferProgressButton(
         stringResource(R.string.active_transfers_cd_many, activeTransfers.size)
     }
 
+    val infiniteTransition = rememberInfiniteTransition(label = "transfer_scallop_spin")
+    val indeterminateSweepOffset by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "transfer_scallop_phase"
+    )
+
+    val fillColor = MaterialTheme.colorScheme.primaryContainer
+    val trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+    val arcColor = MaterialTheme.colorScheme.primary
+    val countColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val scallopPath = remember { Path() }
+    val progressSegmentPath = remember { Path() }
+    val wrapSegmentPath = remember { Path() }
+    val pathMeasure = remember { PathMeasure() }
+
     IconButton(
         onClick = onClick,
-        modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = description
-        }
+        modifier = modifier
+            .size(48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+            }
     ) {
         Box(
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(34.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (aggregateFraction != null) {
-                CircularProgressIndicator(
-                    progress = { aggregateFraction },
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    strokeWidth = 2.5.dp
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeWidthPx = 2.dp.toPx()
+                val baseRadius = (size.minDimension / 2f) - strokeWidthPx * 1.4f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val lobes = 10
+                val amplitude = 0.068f
+                val steps = 120
+
+                scallopPath.reset()
+                for (i in 0..steps) {
+                    val theta = (i.toFloat() / steps) * (2f * PI.toFloat())
+                    val r = baseRadius * (1f + amplitude * cos(lobes * theta))
+                    val x = cx + r * cos(theta - PI.toFloat() / 2f)
+                    val y = cy + r * sin(theta - PI.toFloat() / 2f)
+                    if (i == 0) {
+                        scallopPath.moveTo(x, y)
+                    } else {
+                        scallopPath.lineTo(x, y)
+                    }
+                }
+                scallopPath.close()
+
+                drawPath(path = scallopPath, color = fillColor)
+                drawPath(
+                    path = scallopPath,
+                    color = trackColor,
+                    style = Stroke(
+                        width = strokeWidthPx * 0.85f,
+                        join = StrokeJoin.Round
+                    )
                 )
-            } else {
-                CircularProgressIndicator(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    strokeWidth = 2.5.dp
-                )
+
+                pathMeasure.setPath(scallopPath, false)
+                val totalLen = pathMeasure.length
+                if (totalLen > 0f) {
+                    progressSegmentPath.reset()
+                    wrapSegmentPath.reset()
+                    if (aggregateFraction != null) {
+                        pathMeasure.getSegment(
+                            startDistance = 0f,
+                            stopDistance = totalLen * aggregateFraction,
+                            destination = progressSegmentPath,
+                            startWithMoveTo = true
+                        )
+                        drawPath(
+                            path = progressSegmentPath,
+                            color = arcColor,
+                            style = Stroke(
+                                width = strokeWidthPx,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    } else {
+                        val arcSpan = totalLen * 0.42f
+                        val startD = (indeterminateSweepOffset * totalLen) % totalLen
+                        val stopD = startD + arcSpan
+                        if (stopD <= totalLen) {
+                            pathMeasure.getSegment(startD, stopD, progressSegmentPath, true)
+                            drawPath(
+                                path = progressSegmentPath,
+                                color = arcColor,
+                                style = Stroke(
+                                    width = strokeWidthPx,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        } else {
+                            pathMeasure.getSegment(startD, totalLen, progressSegmentPath, true)
+                            pathMeasure.getSegment(0f, stopD - totalLen, wrapSegmentPath, true)
+                            val strokeStyle = Stroke(
+                                width = strokeWidthPx,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                            drawPath(path = progressSegmentPath, color = arcColor, style = strokeStyle)
+                            drawPath(path = wrapSegmentPath, color = arcColor, style = strokeStyle)
+                        }
+                    }
+                }
             }
-            if (activeTransfers.size > 1) {
-                Text(
-                    text = activeTransfers.size.toString(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1
-                )
-            }
+            Text(
+                text = activeTransfers.size.toString(),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = countColor,
+                maxLines = 1
+            )
         }
     }
 }

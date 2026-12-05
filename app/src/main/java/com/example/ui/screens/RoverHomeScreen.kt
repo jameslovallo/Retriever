@@ -138,6 +138,7 @@ fun RoverHomeScreen(
     onOpenSingleFile: (BrowserEntry, (Intent) -> Unit) -> Unit,
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onToggleGlobalSearchActive: (Boolean) -> Unit,
+    onStartLocationSearch: () -> Unit = { onToggleGlobalSearchActive(true) },
     onGlobalSearchQueryChange: (String) -> Unit,
     onUpdateDrawerWindowLayout: (Dp, Dp) -> Unit,
     onOpenModalDrawer: () -> Unit,
@@ -371,6 +372,7 @@ fun RoverHomeScreen(
                     showRemotesSheet = true
                 },
                 onToggleSearchActive = onToggleGlobalSearchActive,
+                onStartLocationSearch = onStartLocationSearch,
                 onSearchQueryChange = onGlobalSearchQueryChange,
                 onOpenModalDrawer = onOpenModalDrawer,
                 onCloseModalDrawer = onCloseModalDrawer,

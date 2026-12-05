@@ -70,26 +70,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FilledTonalIconButton
@@ -107,8 +104,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -148,9 +143,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -349,6 +346,7 @@ fun FilesBrowserScreen(
     loadFolderChildren: suspend (BrowserLocation.Directory) -> List<BrowserEntry>,
     onOpenRemotesClick: () -> Unit,
     onToggleSearchActive: (Boolean) -> Unit,
+    onStartLocationSearch: () -> Unit = { onToggleSearchActive(true) },
     onSearchQueryChange: (String) -> Unit,
     onOpenModalDrawer: () -> Unit,
     onCloseModalDrawer: () -> Unit,
@@ -377,6 +375,13 @@ fun FilesBrowserScreen(
     var showBatchRenameSheet by remember { mutableStateOf(false) }
     var compressTargets by remember { mutableStateOf<List<BrowserEntry>?>(null) }
     var transferTargets by remember { mutableStateOf<Pair<List<BrowserEntry>, Boolean>?>(null) }
+    var searchOwnedByDrawer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.isSearchActive, drawerState.isDrawerPinnedNextToFiles) {
+        if (!state.isSearchActive || !drawerState.isDrawerPinnedNextToFiles) {
+            searchOwnedByDrawer = false
+        }
+    }
 
     val dragController = remember { FileDragDropController() }
     var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -667,159 +672,75 @@ fun FilesBrowserScreen(
                 containerColor = MaterialTheme.colorScheme.background,
                 floatingActionButtonPosition = FabPosition.Center,
                 topBar = {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer
-                        ),
-                        navigationIcon = {
-                            if (!drawerState.isDrawerPinnedNextToFiles && !isHome && !state.isSearchActive) {
-                                IconButton(
-                                    onClick = onOpenModalDrawer,
-                                    modifier = Modifier.testTag("drawer_menu_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Menu,
-                                        contentDescription = "Open favorites & storage menu"
-                                    )
-                                }
-                            }
-                        },
-                        title = {
-                            if (dragController.isDragging) {
-                                Box(Modifier.fillMaxWidth())
-                            } else if (!drawerState.isDrawerPinnedNextToFiles && state.isSearchActive) {
-                                InlineSearchInput(
-                                    query = state.searchQuery,
-                                    onQueryChange = onSearchQueryChange,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 40.dp)
-                                        .testTag("global_search_input")
-                                )
+                    val headerMeasureModifier = Modifier.onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            topBarBottomInRootPx = coords.boundsInRoot().bottom
+                        }
+                    }
+                    if (dragController.isDragging) {
+                        Box(
+                            modifier = headerMeasureModifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .height(54.dp)
+                        )
+                    } else {
+                        val isSelectionActive = state.selectedIds.isNotEmpty() && (!isHome || state.isSearchActive)
+                        val showDrawerMenuButton = !drawerState.isDrawerPinnedNextToFiles && !isHome && !state.isSearchActive
+                        val showGooglePhotosAction = remember(state.location, isSelectionActive, state.isSearchActive) {
+                            if (isSelectionActive || state.isSearchActive) {
+                                false
                             } else {
-                                val topTitle = when {
-                                    state.isSearchActive && state.searchQuery.isNotBlank() ->
-                                        state.searchQuery.trim()
-                                    state.isSearchActive -> stringResource(R.string.search_files_hint)
-                                    isHome && drawerState.isDrawerPinnedNextToFiles -> stringResource(R.string.tab_files_label)
-                                    else -> state.title
-                                }
-                                Text(
-                                    text = topTitle,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        },
-                        actions = {
-                            if (dragController.isDragging) {
-                                // Cancel drop zone overlay occupies the top bar during file drag
-                            } else if (state.selectedIds.isNotEmpty()) {
-                                IconButton(
-                                    onClick = onSelectAll,
-                                    modifier = Modifier.testTag("select_all_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SelectAll,
-                                        contentDescription = "Select all"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = onClearSelection,
-                                    modifier = Modifier.testTag("clear_selection_button")
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
-                                }
-                            } else if (state.isSearchActive) {
-                                IconButton(
-                                    onClick = { showSortSheet = true },
-                                    modifier = Modifier.testTag("view_sort_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = "View and sort options"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onToggleSearchActive(false) },
-                                    modifier = Modifier.testTag("close_search_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close search"
-                                    )
-                                }
-                            } else if (isHome && !drawerState.isDrawerPinnedNextToFiles) {
-                                if (state.activeTransfers.isNotEmpty()) {
-                                    HeaderTransferProgressButton(
-                                        activeTransfers = state.activeTransfers,
-                                        onClick = { showTransfersSheet = true },
-                                        modifier = Modifier.testTag("home_transfer_progress_button")
-                                    )
-                                }
-                                FilledTonalIconButton(
-                                    onClick = { onToggleSearchActive(true) },
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    modifier = Modifier
-                                        .padding(end = 4.dp)
-                                        .testTag("home_search_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = stringResource(R.string.search_files_hint)
-                                    )
-                                }
-                            } else if (!isHome) {
-                                val showGooglePhotosAction = remember(state.location) {
-                                    val category = (state.location as? BrowserLocation.Category)?.shortcut
-                                    (category == ShortcutType.IMAGES || category == ShortcutType.VIDEOS) &&
-                                        isGooglePhotosInstalled(context)
-                                }
-                                if (showGooglePhotosAction) {
-                                    FilledTonalIconButton(
-                                        onClick = { launchGooglePhotosFreeUpSpace(context) },
-                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        modifier = Modifier
-                                            .padding(end = 4.dp)
-                                            .testTag("images_google_photos_button")
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_provider_google_photos),
-                                            contentDescription = "Free up space with Google Photos",
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                                FilledTonalIconButton(
-                                    onClick = { showSortSheet = true },
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    modifier = Modifier
-                                        .padding(end = 4.dp)
-                                        .testTag("view_sort_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = "View and sort options"
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier.onGloballyPositioned { coords ->
-                            if (coords.isAttached) {
-                                topBarBottomInRootPx = coords.boundsInRoot().bottom
+                                val category = (state.location as? BrowserLocation.Category)?.shortcut
+                                (category == ShortcutType.IMAGES || category == ShortcutType.VIDEOS) &&
+                                    isGooglePhotosInstalled(context)
                             }
                         }
-                    )
+                        val activeSearchHint = searchScopeHint(state.searchScope)
+                        val searchEditableInMain = state.isSearchActive &&
+                            !(drawerState.isDrawerPinnedNextToFiles && searchOwnedByDrawer)
+
+                        HeaderSearchPillBar(
+                            isHome = isHome,
+                            locationTitle = state.title,
+                            isSelectionActive = isSelectionActive,
+                            isSearchActive = state.isSearchActive,
+                            isSearchInputEditable = searchEditableInMain,
+                            searchQuery = state.searchQuery,
+                            searchHint = if (state.isSearchActive) activeSearchHint else stringResource(R.string.search_files_hint),
+                            showHomeButton = false,
+                            showDrawerMenuButton = showDrawerMenuButton,
+                            showGooglePhotosButton = showGooglePhotosAction,
+                            onOpenModalDrawer = onOpenModalDrawer,
+                            onOpenHome = onOpenHome,
+                            onSearchQueryChange = onSearchQueryChange,
+                            onStartSearch = {
+                                searchOwnedByDrawer = false
+                                if (isHome) {
+                                    onToggleSearchActive(true)
+                                } else {
+                                    onStartLocationSearch()
+                                }
+                            },
+                            onCloseSearch = {
+                                searchOwnedByDrawer = false
+                                onToggleSearchActive(false)
+                            },
+                            onSelectAll = onSelectAll,
+                            onClearSelection = onClearSelection,
+                            onLaunchGooglePhotos = { launchGooglePhotosFreeUpSpace(context) },
+                            activeTransfers = state.activeTransfers,
+                            onOpenTransfersModal = { showTransfersSheet = true },
+                            onOpenSortSheet = { showSortSheet = true },
+                            homeButtonTag = "files_header_title",
+                            searchButtonTag = if (isHome) "home_search_button" else "location_search_button",
+                            transferButtonTag = "home_transfer_progress_button",
+                            closeSearchTag = "close_search_button",
+                            sortButtonTag = if (isHome && !state.isSearchActive) "home_sort_button" else "view_sort_button",
+                            modifier = headerMeasureModifier
+                        )
+                    }
                 },
                 floatingActionButton = {
                     AnimatedVisibility(
@@ -991,6 +912,7 @@ fun FilesBrowserScreen(
                                 }
                                 SearchResultsView(
                                     query = state.searchQuery,
+                                    searchScope = state.searchScope,
                                     isSearching = state.isSearching,
                                     groups = state.searchGroups,
                                     viewMode = state.viewMode,
@@ -1035,6 +957,7 @@ fun FilesBrowserScreen(
                                 isDrawerContainer = false,
                                 topBarBottomInRootPx = topBarBottomInRootPx,
                                 onSidebarAutoScrollingChange = {},
+                                onOpenSortSheet = { showSortSheet = true },
                                 modifier = Modifier.testTag("files_home_view")
                             )
                         }
@@ -1129,7 +1052,7 @@ fun FilesBrowserScreen(
                             pinnedFavorites = state.pinnedFavorites,
                             storages = state.storages,
                             currentLocation = state.location,
-                            isSearchActive = state.isSearchActive,
+                            isSearchActive = state.isSearchActive && searchOwnedByDrawer,
                             searchQuery = state.searchQuery,
                             favoritesColumns = 1,
                             showHeader = true,
@@ -1143,7 +1066,10 @@ fun FilesBrowserScreen(
                             onBreadcrumbLongPress = { breadcrumbActionTarget = it },
                             onCustomizeFavoritesClick = { showCustomizeSheet = true },
                             onEditRemotesClick = onOpenRemotesClick,
-                            onToggleSearchActive = onToggleSearchActive,
+                            onToggleSearchActive = { active ->
+                                searchOwnedByDrawer = active
+                                onToggleSearchActive(active)
+                            },
                             onSearchQueryChange = onSearchQueryChange,
                             tagPrefix = "drawer_",
                             dragController = dragController,
@@ -1151,7 +1077,8 @@ fun FilesBrowserScreen(
                             topBarBottomInRootPx = topBarBottomInRootPx,
                             onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it },
                             activeTransfers = state.activeTransfers,
-                            onOpenTransfersModal = { showTransfersSheet = true }
+                            onOpenTransfersModal = { showTransfersSheet = true },
+                            onOpenSortSheet = { showSortSheet = true }
                         )
                     }
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -1262,6 +1189,7 @@ fun FilesBrowserScreen(
                                     onOpenRemotesClick()
                                 },
                                 onToggleSearchActive = { active ->
+                                    searchOwnedByDrawer = false
                                     onCloseModalDrawer()
                                     onToggleSearchActive(active)
                                 },
@@ -1272,7 +1200,8 @@ fun FilesBrowserScreen(
                                 topBarBottomInRootPx = topBarBottomInRootPx,
                                 onSidebarAutoScrollingChange = { isSidebarAutoScrolling = it },
                                 activeTransfers = state.activeTransfers,
-                                onOpenTransfersModal = { showTransfersSheet = true }
+                                onOpenTransfersModal = { showTransfersSheet = true },
+                                onOpenSortSheet = { showSortSheet = true }
                             )
                         }
                     }
@@ -1451,9 +1380,27 @@ fun FilesBrowserScreen(
 }
 
 @Composable
+private fun searchScopeHint(scope: BrowserLocation): String {
+    return when (scope) {
+        is BrowserLocation.Home -> stringResource(R.string.search_files_hint)
+        is BrowserLocation.Category -> "Search in ${scope.shortcut.label}"
+        is BrowserLocation.Directory -> {
+            val dirName = when {
+                scope.safTrail.isNotEmpty() -> scope.safTrail.last().second
+                scope.relativePath.isBlank() -> scope.storage.name
+                else -> scope.relativePath.trimEnd('/').substringAfterLast('/')
+            }
+            "Search in $dirName"
+        }
+    }
+}
+
+@Composable
 private fun InlineSearchInput(
     query: String,
     onQueryChange: (String) -> Unit,
+    hintText: String,
+    textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     modifier: Modifier = Modifier
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -1465,7 +1412,7 @@ private fun InlineSearchInput(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
-        textStyle = MaterialTheme.typography.titleLarge.copy(
+        textStyle = textStyle.copy(
             color = MaterialTheme.colorScheme.onSurface
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -1481,8 +1428,8 @@ private fun InlineSearchInput(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = stringResource(R.string.search_files_hint),
-                        style = MaterialTheme.typography.titleLarge,
+                        text = hintText,
+                        style = textStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1492,6 +1439,359 @@ private fun InlineSearchInput(
             }
         }
     )
+}
+
+@Composable
+private fun HeaderSearchPillBar(
+    isHome: Boolean,
+    locationTitle: String,
+    isSelectionActive: Boolean,
+    isSearchActive: Boolean,
+    isSearchInputEditable: Boolean,
+    searchQuery: String,
+    searchHint: String,
+    showHomeButton: Boolean,
+    showDrawerMenuButton: Boolean,
+    showGooglePhotosButton: Boolean,
+    onOpenModalDrawer: () -> Unit,
+    onOpenHome: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onStartSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onLaunchGooglePhotos: () -> Unit,
+    activeTransfers: List<ActiveTransferInfo>,
+    onOpenTransfersModal: () -> Unit,
+    onOpenSortSheet: () -> Unit,
+    showSortAction: Boolean = true,
+    homeButtonTag: String,
+    searchButtonTag: String,
+    transferButtonTag: String,
+    closeSearchTag: String,
+    sortButtonTag: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when {
+                    isSelectionActive && !isSearchActive -> {
+                        if (showDrawerMenuButton) {
+                            IconButton(
+                                onClick = onOpenModalDrawer,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("drawer_menu_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_tree_view),
+                                    contentDescription = "Open favorites & storage menu",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(16.dp))
+                        }
+                    }
+                    isSearchActive -> {
+                        Box(
+                            modifier = Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    isHome && showHomeButton -> {
+                        IconButton(
+                            onClick = onOpenHome,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(homeButtonTag)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Home,
+                                contentDescription = stringResource(R.string.home_button),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    isHome -> {
+                        IconButton(
+                            onClick = onStartSearch,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("home_search_icon_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = stringResource(R.string.search_files_hint),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    showDrawerMenuButton -> {
+                        IconButton(
+                            onClick = onOpenModalDrawer,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("drawer_menu_button")
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tree_view),
+                                contentDescription = "Open favorites & storage menu",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Spacer(modifier = Modifier.width(16.dp))
+                    }
+                }
+
+                when {
+                    isSelectionActive -> {
+                        val headerText = if (isSearchActive) {
+                            searchQuery.trim().ifEmpty { searchHint }
+                        } else {
+                            locationTitle
+                        }
+                        Text(
+                            text = headerText,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
+                        )
+                    }
+                    isSearchActive && isSearchInputEditable -> {
+                        InlineSearchInput(
+                            query = searchQuery,
+                            onQueryChange = onSearchQueryChange,
+                            hintText = searchHint,
+                            textStyle = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("global_search_input")
+                        )
+                    }
+                    isSearchActive -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClick = onStartSearch
+                                )
+                                .padding(horizontal = 4.dp)
+                                .testTag(searchButtonTag),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = searchQuery.trim().ifEmpty { if (isHome) searchHint else locationTitle },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (searchQuery.isBlank() && isHome) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    else -> {
+                        val displayTitle = if (isHome) searchHint else locationTitle
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClick = onStartSearch
+                                )
+                                .semantics {
+                                    if (!isHome) {
+                                        contentDescription = "Search in $locationTitle"
+                                    }
+                                }
+                                .padding(horizontal = 4.dp)
+                                .testTag(searchButtonTag),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = displayTitle,
+                                style = if (isHome) {
+                                    MaterialTheme.typography.bodyLarge
+                                } else {
+                                    MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
+                                },
+                                color = if (isHome) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                when {
+                    isSelectionActive -> {
+                        IconButton(
+                            onClick = onSelectAll,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("select_all_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SelectAll,
+                                contentDescription = "Select all",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(1.dp)
+                                .height(20.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        )
+                        IconButton(
+                            onClick = onClearSelection,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("clear_selection_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear selection",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    isSearchActive -> {
+                        if (showSortAction) {
+                            IconButton(
+                                onClick = onOpenSortSheet,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag(sortButtonTag)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FilterList,
+                                    contentDescription = "View and sort options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .width(1.dp)
+                                    .height(20.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            )
+                        }
+                        IconButton(
+                            onClick = onCloseSearch,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(closeSearchTag)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    else -> {
+                        if (activeTransfers.isNotEmpty()) {
+                            HeaderTransferProgressButton(
+                                activeTransfers = activeTransfers,
+                                onClick = onOpenTransfersModal,
+                                modifier = Modifier.testTag(transferButtonTag)
+                            )
+                        }
+                        if (showGooglePhotosButton) {
+                            IconButton(
+                                onClick = onLaunchGooglePhotos,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("images_google_photos_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_provider_google_photos),
+                                    contentDescription = "Free up space with Google Photos",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (showSortAction) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .width(1.dp)
+                                    .height(20.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            )
+                            IconButton(
+                                onClick = onOpenSortSheet,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag(sortButtonTag)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FilterList,
+                                    contentDescription = "View and sort options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1523,6 +1823,7 @@ private fun HomeNavigationContent(
     onSidebarAutoScrollingChange: (Boolean) -> Unit = {},
     activeTransfers: List<ActiveTransferInfo> = emptyList(),
     onOpenTransfersModal: () -> Unit = {},
+    onOpenSortSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1574,87 +1875,34 @@ private fun HomeNavigationContent(
 
     Column(modifier = modifier.fillMaxSize()) {
         if (showHeader) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .heightIn(min = 64.dp)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    if (isSearchActive) {
-                        InlineSearchInput(
-                            query = searchQuery,
-                            onQueryChange = onSearchQueryChange,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("global_search_input")
-                        )
-                        IconButton(
-                            onClick = { onToggleSearchActive(false) },
-                            modifier = Modifier.testTag("${tagPrefix}close_search_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close search"
-                            )
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(onClick = onOpenHome)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                .testTag("${tagPrefix}files_header_title")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Home,
-                                contentDescription = stringResource(R.string.home_button)
-                            )
-                            Text(
-                                text = stringResource(R.string.tab_files_label),
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (activeTransfers.isNotEmpty()) {
-                                HeaderTransferProgressButton(
-                                    activeTransfers = activeTransfers,
-                                    onClick = onOpenTransfersModal,
-                                    modifier = Modifier.testTag("${tagPrefix}transfer_progress_button")
-                                )
-                            }
-                            FilledTonalIconButton(
-                                onClick = { onToggleSearchActive(true) },
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier.testTag("${tagPrefix}search_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = stringResource(R.string.search_files_hint)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            HeaderSearchPillBar(
+                isHome = true,
+                locationTitle = stringResource(R.string.tab_files_label),
+                isSelectionActive = false,
+                isSearchActive = isSearchActive,
+                isSearchInputEditable = isSearchActive,
+                searchQuery = searchQuery,
+                searchHint = stringResource(R.string.search_files_hint),
+                showHomeButton = isDrawerContainer,
+                showDrawerMenuButton = false,
+                showGooglePhotosButton = false,
+                onOpenModalDrawer = {},
+                onOpenHome = onOpenHome,
+                onSearchQueryChange = onSearchQueryChange,
+                onStartSearch = { onToggleSearchActive(true) },
+                onCloseSearch = { onToggleSearchActive(false) },
+                onSelectAll = {},
+                onClearSelection = {},
+                onLaunchGooglePhotos = {},
+                activeTransfers = activeTransfers,
+                onOpenTransfersModal = onOpenTransfersModal,
+                onOpenSortSheet = onOpenSortSheet,
+                homeButtonTag = "${tagPrefix}files_header_title",
+                searchButtonTag = "${tagPrefix}search_button",
+                transferButtonTag = "${tagPrefix}transfer_progress_button",
+                closeSearchTag = "${tagPrefix}close_search_button",
+                sortButtonTag = "${tagPrefix}home_sort_button"
+            )
         }
 
         LazyVerticalGrid(
@@ -1678,15 +1926,17 @@ private fun HomeNavigationContent(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 10.dp,
+                top = 6.dp,
                 bottom = 28.dp + navBottomPadding
             ),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.categories_label),
+                    actionLabel = "Edit",
+                    actionIcon = null,
                     editContentDescription = "Edit favorites",
                     onEditClick = onCustomizeFavoritesClick,
                     titleTag = "${tagPrefix}favorites_header",
@@ -1757,6 +2007,8 @@ private fun HomeNavigationContent(
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.storages_label),
+                    actionLabel = "Add",
+                    actionIcon = Icons.Rounded.Add,
                     editContentDescription = "Edit storage",
                     onEditClick = onEditRemotesClick,
                     titleTag = "${tagPrefix}remotes_header",
@@ -1871,7 +2123,7 @@ private fun HomeSectionCard(
     onLongClick: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val cardContainerColor by animateColorAsState(
         targetValue = when {
             isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -1881,7 +2133,7 @@ private fun HomeSectionCard(
         animationSpec = RoverExpressiveMotion.effectsSpring(),
         label = "home_card_container"
     )
-    ElevatedCard(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
             .then(
@@ -1902,9 +2154,9 @@ private fun HomeSectionCard(
                 }
             ),
         shape = shape,
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = cardContainerColor
-        )
+        color = cardContainerColor,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -2028,6 +2280,8 @@ private fun HomeSectionCard(
 @Composable
 private fun SectionHeaderRow(
     title: String,
+    actionLabel: String,
+    actionIcon: ImageVector?,
     editContentDescription: String,
     onEditClick: () -> Unit,
     titleTag: String,
@@ -2041,9 +2295,9 @@ private fun SectionHeaderRow(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.testTag(titleTag)
         )
         Box(
@@ -2061,14 +2315,27 @@ private fun SectionHeaderRow(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = CircleShape
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (actionIcon != null) {
+                        Icon(
+                            imageVector = actionIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -2265,6 +2532,7 @@ private fun SidebarBreadcrumbTreeView(
 @Composable
 private fun SearchResultsView(
     query: String,
+    searchScope: BrowserLocation,
     isSearching: Boolean,
     groups: List<SearchStorageGroup>,
     viewMode: FileViewMode,
@@ -2277,6 +2545,18 @@ private fun SearchResultsView(
     val gridTopPadding = 36.dp
 
     if (query.isBlank()) {
+        val idleText = when (searchScope) {
+            is BrowserLocation.Home -> "Search files across all storages"
+            is BrowserLocation.Category -> "Search in ${searchScope.shortcut.label}"
+            is BrowserLocation.Directory -> {
+                val dirName = when {
+                    searchScope.safTrail.isNotEmpty() -> searchScope.safTrail.last().second
+                    searchScope.relativePath.isBlank() -> searchScope.storage.name
+                    else -> searchScope.relativePath.trimEnd('/').substringAfterLast('/')
+                }
+                "Search in $dirName and subfolders"
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2294,7 +2574,7 @@ private fun SearchResultsView(
                     modifier = Modifier.size(40.dp)
                 )
                 Text(
-                    text = "Search files across all storages",
+                    text = idleText,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

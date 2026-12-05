@@ -140,6 +140,7 @@ data class FileBrowserState(
     val activeTransfers: List<ActiveTransferInfo> = emptyList(),
     val zipAndShareProgress: ZipAndShareProgress? = null,
     val isSearchActive: Boolean = false,
+    val searchScope: BrowserLocation = BrowserLocation.Home,
     val searchQuery: String = "",
     val searchGroups: List<SearchStorageGroup> = emptyList(),
     val isSearching: Boolean = false
@@ -255,6 +256,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _isFileBusy = MutableStateFlow(false)
     private val _zipAndShareProgress = MutableStateFlow<ZipAndShareProgress?>(null)
     private val _isGlobalSearchActive = MutableStateFlow(false)
+    private val _searchScope = MutableStateFlow<BrowserLocation>(BrowserLocation.Home)
     private val _globalSearchQuery = MutableStateFlow("")
     private val _searchGroups = MutableStateFlow<List<SearchStorageGroup>>(emptyList())
     private val _isGlobalSearching = MutableStateFlow(false)
@@ -286,11 +288,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     private val globalSearchUiFlow = combine(
         _isGlobalSearchActive,
+        _searchScope,
         _globalSearchQuery,
         _searchGroups,
         _isGlobalSearching
-    ) { active, query, groups, searching ->
-        Triple(active, query, groups to searching)
+    ) { active, scopeLoc, query, groups, searching ->
+        Triple(active to scopeLoc, query, groups to searching)
     }
 
     private val browserOptionsFlow = combine(
@@ -327,7 +330,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         val busy = transferSlice.isBusy
         val transfers = transferSlice.activeTransfers
         val zipShare = transferSlice.zipAndShareProgress
-        val (searchActive, searchQuery, groupsSearching) = searchTuple
+        val (searchStatePair, searchQuery, groupsSearching) = searchTuple
+        val (searchActive, searchScope) = searchStatePair
         val (groups, searching) = groupsSearching
         val visibleEntries = if (showHidden) {
             entries.filterNot { it.isSystemUtilityFile }
@@ -370,6 +374,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             activeTransfers = transfers,
             zipAndShareProgress = zipShare,
             isSearchActive = searchActive,
+            searchScope = searchScope,
             searchQuery = searchQuery,
             searchGroups = visibleSearchGroups,
             isSearching = searching
@@ -614,12 +619,32 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startLocationSearch() {
+        closeModalDrawer()
+        _selectedIds.value = emptySet()
+        val targetScope = _location.value
+        _searchScope.value = targetScope
+        _globalSearchQuery.value = ""
+        _searchGroups.value = emptyList()
+        _isGlobalSearching.value = false
+        _isGlobalSearchActive.value = true
+    }
+
     fun setGlobalSearchActive(active: Boolean) {
         closeModalDrawer()
-        if (active == _isGlobalSearchActive.value) return
         _selectedIds.value = emptySet()
-        _isGlobalSearchActive.value = active
-        if (!active) {
+        if (active) {
+            val wasScoped = _searchScope.value !is BrowserLocation.Home
+            _searchScope.value = BrowserLocation.Home
+            if (!_isGlobalSearchActive.value) {
+                _isGlobalSearchActive.value = true
+            } else if (wasScoped && _globalSearchQuery.value.isNotBlank()) {
+                searchJob?.cancel()
+                searchJob = viewModelScope.launch {
+                    executeGlobalSearch(_globalSearchQuery.value)
+                }
+            }
+        } else {
             clearGlobalSearchInternal()
         }
     }
@@ -651,8 +676,18 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 fileBrowserRepository.listStorages(uiState.value.mountedRemotes, _googleDriveSaf.value)
             }
             val sort = uiState.value.browser.sortConfig
-            val results = fileBrowserRepository.globalSearch(clean, storages, sort, _showHidden.value)
-            if (_isGlobalSearchActive.value && _globalSearchQuery.value.trim() == clean) {
+            val scopeLoc = _searchScope.value
+            val results = fileBrowserRepository.searchInLocation(
+                query = clean,
+                location = scopeLoc,
+                storages = storages,
+                sortConfig = sort,
+                showHidden = _showHidden.value
+            )
+            if (_isGlobalSearchActive.value &&
+                _globalSearchQuery.value.trim() == clean &&
+                _searchScope.value == scopeLoc
+            ) {
                 _searchGroups.value = results
             }
         } catch (cancelled: CancellationException) {
@@ -667,6 +702,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private fun clearGlobalSearchInternal() {
         searchJob?.cancel()
         _isGlobalSearchActive.value = false
+        _searchScope.value = BrowserLocation.Home
         _globalSearchQuery.value = ""
         _searchGroups.value = emptyList()
         _isGlobalSearching.value = false
@@ -842,9 +878,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             _entries.value = fileBrowserRepository.sortEntries(_entries.value, next, foldersFirst)
         }
         if (_isGlobalSearchActive.value && _searchGroups.value.isNotEmpty()) {
+            val searchFoldersFirst = _searchScope.value !is BrowserLocation.Category
             _searchGroups.update { groups ->
                 groups.map { grp ->
-                    grp.copy(entries = fileBrowserRepository.sortEntries(grp.entries, next, foldersFirst = true))
+                    grp.copy(entries = fileBrowserRepository.sortEntries(grp.entries, next, foldersFirst = searchFoldersFirst))
                 }
             }
         }
