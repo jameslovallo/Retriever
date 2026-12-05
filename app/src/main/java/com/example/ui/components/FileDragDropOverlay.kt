@@ -347,7 +347,9 @@ private fun canDropSingleEntryIntoDirectory(
 }
 
 private fun normalizeLocalPath(file: File): String =
-    runCatching { file.canonicalPath }.getOrElse { file.absolutePath }.trimEnd('/')
+    runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+        .replace('\\', '/')
+        .trimEnd('/')
 
 internal fun calculateEdgeAutoScrollDeltaPx(
     pointerPos: Offset,

@@ -1530,7 +1530,7 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("volume_manage_sheet").assertIsDisplayed()
 
             // Dismiss manage sheet via its close button and check config actions in the Storage modal.
-            composeRule.onNodeWithText("Remove Mounted Volume").assertIsDisplayed()
+            composeRule.onNodeWithTag("manage_remove_volume").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Close").performClick()
             composeRule.waitForIdle()
 
