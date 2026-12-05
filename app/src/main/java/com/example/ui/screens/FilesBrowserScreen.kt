@@ -809,8 +809,10 @@ fun FilesBrowserScreen(
 
                                 if (isZipSharing) {
                                     val progress = state.zipAndShareProgress
-                                    val fraction = progress?.let { p ->
-                                        if (p.total > 0) (p.completed.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) else null
+                                    val fraction = if (progress.total > 0) {
+                                        (progress.completed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        null
                                     }
                                     Surface(
                                         shape = CircleShape,

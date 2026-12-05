@@ -1304,13 +1304,17 @@ class ExampleRobolectricTest {
                 assertTrue(hiddenBounds.bottom < sortDirBounds.top)
 
                 composeRule.onNodeWithTag("show_hidden_toggle").performClick()
-                composeRule.waitForIdle()
-                composeRule.onNodeWithTag("show_hidden_toggle")
-                    .assert(androidx.compose.ui.test.isOn())
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodes(
+                        hasTestTag("show_hidden_toggle") and androidx.compose.ui.test.isOn()
+                    ).fetchSemanticsNodes().isNotEmpty()
+                }
                 composeRule.onNodeWithTag("show_hidden_toggle").performClick()
-                composeRule.waitForIdle()
-                composeRule.onNodeWithTag("show_hidden_toggle")
-                    .assert(androidx.compose.ui.test.isOff())
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodes(
+                        hasTestTag("show_hidden_toggle") and androidx.compose.ui.test.isOff()
+                    ).fetchSemanticsNodes().isNotEmpty()
+                }
 
                 composeRule.onNodeWithTag("view_mode_list").performClick()
                 composeRule.waitUntil(timeoutMillis = 2_000) {
