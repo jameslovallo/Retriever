@@ -1283,16 +1283,34 @@ class ExampleRobolectricTest {
                     assertTrue(nodes.isNotEmpty())
                 }
 
-                // Open View & Sort sheet: Grid appears before List
+                // Open View & Sort sheet: Grid appears before List, and show hidden toggle sits inline beside them
                 composeRule.onNodeWithTag("view_sort_button").performClick()
                 composeRule.waitUntil(timeoutMillis = 2_000) {
                     composeRule.onAllNodesWithTag("view_mode_icon").fetchSemanticsNodes().isNotEmpty()
                 }
+                composeRule.onNodeWithTag("view_section_header").assertIsDisplayed().assertTextEquals("View")
+                composeRule.onNodeWithTag("sort_section_header").assertIsDisplayed().assertTextEquals("Sort")
+                composeRule.onNodeWithText("Show hidden files and items").assertDoesNotExist()
                 composeRule.onNodeWithTag("view_mode_icon").assertTextEquals("Grid")
                 composeRule.onNodeWithTag("view_mode_list").assertTextEquals("List")
+                composeRule.onNodeWithTag("show_hidden_toggle").assertIsDisplayed()
                 val gridBounds = composeRule.onNodeWithTag("view_mode_icon").getBoundsInRoot()
                 val listBounds = composeRule.onNodeWithTag("view_mode_list").getBoundsInRoot()
+                val hiddenBounds = composeRule.onNodeWithTag("show_hidden_toggle").getBoundsInRoot()
+                val sortDirBounds = composeRule.onNodeWithTag("sort_direction_toggle").getBoundsInRoot()
                 assertTrue(gridBounds.left < listBounds.left)
+                assertTrue(listBounds.right <= hiddenBounds.left)
+                assertEquals(hiddenBounds.left, sortDirBounds.left)
+                assertTrue(hiddenBounds.bottom < sortDirBounds.top)
+
+                composeRule.onNodeWithTag("show_hidden_toggle").performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("show_hidden_toggle")
+                    .assert(androidx.compose.ui.test.isOn())
+                composeRule.onNodeWithTag("show_hidden_toggle").performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("show_hidden_toggle")
+                    .assert(androidx.compose.ui.test.isOff())
 
                 composeRule.onNodeWithTag("view_mode_list").performClick()
                 composeRule.waitUntil(timeoutMillis = 2_000) {

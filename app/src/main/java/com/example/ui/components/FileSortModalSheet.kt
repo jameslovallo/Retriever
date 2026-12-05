@@ -31,12 +31,12 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -44,15 +44,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
 import com.example.model.SortConfig
@@ -89,44 +90,74 @@ fun FileSortModalSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "View",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = stringResource(R.string.view_options_view_section),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.testTag("view_section_header")
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ConnectedMorphPill(
-                        selected = viewMode == FileViewMode.ICON,
-                        position = ConnectedButtonPosition.START,
-                        icon = Icons.Rounded.GridView,
-                        iconContentDescription = null,
-                        label = "Grid",
-                        onClick = { onSelectViewMode(FileViewMode.ICON) },
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ConnectedMorphPill(
+                            selected = viewMode == FileViewMode.ICON,
+                            position = ConnectedButtonPosition.START,
+                            icon = Icons.Rounded.GridView,
+                            iconContentDescription = null,
+                            label = "Grid",
+                            onClick = { onSelectViewMode(FileViewMode.ICON) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("view_mode_icon")
+                        )
+                        ConnectedMorphPill(
+                            selected = viewMode == FileViewMode.LIST,
+                            position = ConnectedButtonPosition.END,
+                            icon = Icons.AutoMirrored.Rounded.ViewList,
+                            iconContentDescription = null,
+                            label = "List",
+                            onClick = { onSelectViewMode(FileViewMode.LIST) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("view_mode_list")
+                        )
+                    }
+
+                    FilledTonalIconToggleButton(
+                        checked = showHidden,
+                        onCheckedChange = onToggleShowHidden,
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("view_mode_icon")
-                    )
-                    ConnectedMorphPill(
-                        selected = viewMode == FileViewMode.LIST,
-                        position = ConnectedButtonPosition.END,
-                        icon = Icons.AutoMirrored.Rounded.ViewList,
-                        iconContentDescription = null,
-                        label = "List",
-                        onClick = { onSelectViewMode(FileViewMode.LIST) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("view_mode_list")
-                    )
+                            .size(48.dp)
+                            .testTag("show_hidden_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = stringResource(R.string.show_hidden_files_cd)
+                        )
+                    }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Sort",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = stringResource(R.string.view_options_sort_section),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.testTag("sort_section_header")
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -184,40 +215,6 @@ fun FileSortModalSheet(
                             modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
                         )
                     }
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable { onToggleShowHidden(!showHidden) }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Show hidden files and items",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = showHidden,
-                        onCheckedChange = onToggleShowHidden,
-                        modifier = Modifier.testTag("show_hidden_toggle")
-                    )
                 }
             }
 

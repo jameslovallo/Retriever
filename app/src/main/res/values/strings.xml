@@ -55,4 +55,9 @@
     <string name="wallpaper_updated_lock">Lock screen wallpaper updated</string>
     <string name="wallpaper_updated_both">Wallpaper updated</string>
     <string name="wallpaper_update_failed">Unable to set wallpaper</string>
+
+    <!-- View Options -->
+    <string name="view_options_view_section">View</string>
+    <string name="view_options_sort_section">Sort</string>
+    <string name="show_hidden_files_cd">Show hidden files</string>
 </resources>
