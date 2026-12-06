@@ -70,11 +70,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -1936,7 +1936,7 @@ private fun HomeNavigationContent(
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.categories_label),
-                    actionIcon = Icons.Rounded.Edit,
+                    actionIcon = Icons.Outlined.Edit,
                     actionContentDescription = stringResource(R.string.edit_favorites_cd),
                     onActionClick = onCustomizeFavoritesClick,
                     titleTag = "${tagPrefix}favorites_header",
@@ -2007,11 +2007,13 @@ private fun HomeNavigationContent(
             item(span = { GridItemSpan(favoritesColumns) }) {
                 SectionHeaderRow(
                     title = stringResource(R.string.storages_label),
-                    actionIcon = Icons.Rounded.Add,
+                    actionIcon = Icons.Outlined.Add,
                     actionContentDescription = stringResource(R.string.add_storage_cd),
                     onActionClick = onEditRemotesClick,
                     titleTag = "${tagPrefix}remotes_header",
                     actionTag = "${tagPrefix}edit_remotes_button",
+                    // The plus glyph fills less of its viewport than the pencil, so scale it up for optical parity.
+                    actionIconSize = 22.dp,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -2284,6 +2286,7 @@ private fun SectionHeaderRow(
     onActionClick: () -> Unit,
     titleTag: String,
     actionTag: String,
+    actionIconSize: Dp = 18.dp,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -2310,7 +2313,7 @@ private fun SectionHeaderRow(
             Icon(
                 imageVector = actionIcon,
                 contentDescription = actionContentDescription,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(actionIconSize)
             )
         }
     }
