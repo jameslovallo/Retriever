@@ -107,7 +107,7 @@ class ExampleRobolectricTest {
     @Test
     fun appNameAndSemanticVersionAreConfigured() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("Rover", context.getString(R.string.app_name))
+        assertEquals("Retriever", context.getString(R.string.app_name))
         assertTrue(Regex("^\\d+\\.\\d+\\.\\d+$").matches(BuildConfig.VERSION_NAME))
         assertTrue(BuildConfig.VERSION_CODE >= 1)
     }

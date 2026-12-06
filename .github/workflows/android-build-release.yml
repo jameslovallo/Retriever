@@ -150,21 +150,21 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add version.properties
           git commit -m "chore(release): bump version to v${{ steps.bump_version.outputs.version_name }} [skip ci]"
-          git tag -a "v${{ steps.bump_version.outputs.version_name }}" -m "Rover v${{ steps.bump_version.outputs.version_name }}"
+          git tag -a "v${{ steps.bump_version.outputs.version_name }}" -m "Retriever v${{ steps.bump_version.outputs.version_name }}"
           git push origin HEAD:main --follow-tags
 
       - name: Prepare versioned release artifacts
         run: |
           mkdir -p dist
           VER="${{ steps.bump_version.outputs.version_name }}"
-          cp "app/build/outputs/apk/debug/app-debug.apk" "dist/Rover-v${VER}-debug.apk"
-          cp "app/build/outputs/apk/release/app-release.apk" "dist/Rover-v${VER}-release.apk"
-          cp "app/build/outputs/bundle/release/app-release.aab" "dist/Rover-v${VER}-release.aab"
+          cp "app/build/outputs/apk/debug/app-debug.apk" "dist/Retriever-v${VER}-debug.apk"
+          cp "app/build/outputs/apk/release/app-release.apk" "dist/Retriever-v${VER}-release.apk"
+          cp "app/build/outputs/bundle/release/app-release.aab" "dist/Retriever-v${VER}-release.aab"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Rover-v${{ steps.bump_version.outputs.version_name }}
+          name: Retriever-v${{ steps.bump_version.outputs.version_name }}
           path: dist/*
           retention-days: 30
 
@@ -172,14 +172,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.bump_version.outputs.version_name }}
-          name: Rover v${{ steps.bump_version.outputs.version_name }}
+          name: Retriever v${{ steps.bump_version.outputs.version_name }}
           body: |
-            Automated build of **Rover v${{ steps.bump_version.outputs.version_name }}** (`versionCode` `${{ steps.bump_version.outputs.version_code }}`).
+            Automated build of **Retriever v${{ steps.bump_version.outputs.version_name }}** (`versionCode` `${{ steps.bump_version.outputs.version_code }}`).
 
-            - `Rover-v${{ steps.bump_version.outputs.version_name }}-release.apk`: Signed release APK (consistent upload keystore for seamless in-place updates).
-            - `Rover-v${{ steps.bump_version.outputs.version_name }}-release.aab`: Signed Android App Bundle for Google Play (`versionName=${{ steps.bump_version.outputs.version_name }}`, `versionCode=${{ steps.bump_version.outputs.version_code }}`).
-            - `Rover-v${{ steps.bump_version.outputs.version_name }}-debug.apk`: Debug APK.
+            - `Retriever-v${{ steps.bump_version.outputs.version_name }}-release.apk`: Signed release APK (consistent upload keystore for seamless in-place updates).
+            - `Retriever-v${{ steps.bump_version.outputs.version_name }}-release.aab`: Signed Android App Bundle for Google Play (`versionName=${{ steps.bump_version.outputs.version_name }}`, `versionCode=${{ steps.bump_version.outputs.version_code }}`).
+            - `Retriever-v${{ steps.bump_version.outputs.version_name }}-debug.apk`: Debug APK.
           files: |
-            dist/Rover-v${{ steps.bump_version.outputs.version_name }}-debug.apk
-            dist/Rover-v${{ steps.bump_version.outputs.version_name }}-release.apk
-            dist/Rover-v${{ steps.bump_version.outputs.version_name }}-release.aab
+            dist/Retriever-v${{ steps.bump_version.outputs.version_name }}-debug.apk
+            dist/Retriever-v${{ steps.bump_version.outputs.version_name }}-release.apk
+            dist/Retriever-v${{ steps.bump_version.outputs.version_name }}-release.aab

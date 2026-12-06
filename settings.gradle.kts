@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Rover"
+rootProject.name = "Retriever"
 
 include(":app")
