@@ -4,7 +4,7 @@
 
     <!-- Permissions Gate -->
     <string name="permissions_title">Allow storage &amp; sync</string>
-    <string name="permissions_subtitle">Storage access is required to browse and organize files. Notifications are optional and show transfer progress.</string>
+    <string name="permissions_subtitle">Grant folder access to browse and organize your files.</string>
     <string name="permissions_grant_cta">Continue</string>
     <string name="permissions_settings_cta">Open Settings</string>
 

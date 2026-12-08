@@ -766,9 +766,9 @@ fun FilesBrowserScreen(
                             modifier = Modifier.navigationBarsPadding()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 FilledTonalIconButton(
                                     onClick = { transferTargets = selected to false },
