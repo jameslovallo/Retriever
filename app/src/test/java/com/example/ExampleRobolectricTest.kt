@@ -3229,8 +3229,16 @@ class ExampleRobolectricTest {
                 composeRule.onNodeWithTag("viewer_next_button").performClick()
                 composeRule.waitUntil(timeoutMillis = 3_000) {
                     composeRule.onAllNodesWithTag("viewer_image_surface").fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithTag("viewer_bottom_bar").fetchSemanticsNodes().isNotEmpty() &&
                         composeRule.onAllNodesWithTag("viewer_wallpaper_button").fetchSemanticsNodes().isNotEmpty()
                 }
+                val imageBounds = composeRule.onNodeWithTag("viewer_image_surface").getBoundsInRoot()
+                val bottomBarBounds = composeRule.onNodeWithTag("viewer_bottom_bar").getBoundsInRoot()
+                val closeBounds = composeRule.onNodeWithTag("viewer_close_button").getBoundsInRoot()
+                val shareBounds = composeRule.onNodeWithTag("viewer_share_button").getBoundsInRoot()
+                assertTrue(imageBounds.bottom <= bottomBarBounds.top)
+                assertTrue(closeBounds.top >= bottomBarBounds.top && closeBounds.bottom <= bottomBarBounds.bottom)
+                assertTrue(shareBounds.top >= bottomBarBounds.top && shareBounds.bottom <= bottomBarBounds.bottom)
                 composeRule.onNodeWithTag("viewer_wallpaper_button").assertIsDisplayed()
                 composeRule.onNodeWithTag("viewer_wallpaper_button").performClick()
 

@@ -76,9 +76,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import com.example.ui.theme.RoverExpressiveMotion
+import com.example.ui.theme.RoverTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -219,9 +218,6 @@ fun FileViewerDialog(
         }
 
         val containerBg = if (isDarkTheater) Color(0xFF0E1014) else MaterialTheme.colorScheme.background
-        val barBg = MaterialTheme.colorScheme.surfaceContainer
-        val barContent = MaterialTheme.colorScheme.onSurface
-        val barSub = MaterialTheme.colorScheme.onSurfaceVariant
         val countText = if (state.items.size > 1) {
             "${state.currentIndex + 1} / ${state.items.size}"
         } else {
@@ -247,79 +243,43 @@ fun FileViewerDialog(
                 }
                 .testTag("file_viewer_dialog"),
             containerColor = containerBg,
-            topBar = {
-                if (!isDarkTheater) {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = barBg,
-                            titleContentColor = barContent,
-                            navigationIconContentColor = barContent,
-                            actionIconContentColor = barContent
-                        ),
-                        navigationIcon = {
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.testTag("viewer_close_button")
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close viewer")
-                            }
-                        },
-                        title = {
-                            Column {
-                                Text(
-                                    text = currentEntry.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (metaText.isNotEmpty()) {
-                                    Text(
-                                        text = metaText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = barSub,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        },
-                        actions = {
-                            if (state.items.size > 1) {
-                                IconButton(
-                                    onClick = { onNavigateDelta(-1) },
-                                    enabled = state.currentIndex > 0,
-                                    modifier = Modifier.testTag("viewer_prev_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                        contentDescription = "Previous file"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onNavigateDelta(1) },
-                                    enabled = state.currentIndex < state.items.lastIndex,
-                                    modifier = Modifier.testTag("viewer_next_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = "Next file"
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { onShare(currentEntry) },
-                                modifier = Modifier.testTag("viewer_share_button")
-                            ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share")
-                            }
-                        }
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = viewerSnackbarHostState,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            },
+            bottomBar = {
+                val barContent: @Composable () -> Unit = {
+                    ViewerBottomBar(
+                        title = currentEntry.name,
+                        metaText = metaText,
+                        hasSiblings = state.items.size > 1,
+                        canNavigatePrev = state.currentIndex > 0,
+                        canNavigateNext = state.currentIndex < state.items.lastIndex,
+                        showWallpaperAction = contentKind == ViewerContentKind.IMAGE,
+                        wallpaperEnabled = !isResolving && resolveError == null,
+                        onClose = onDismiss,
+                        onPrev = { onNavigateDelta(-1) },
+                        onNext = { onNavigateDelta(1) },
+                        onSetWallpaper = { showWallpaperDialog = true },
+                        onShare = { onShare(currentEntry) }
                     )
+                }
+                if (isDarkTheater) {
+                    RoverTheme(darkTheme = true) {
+                        barContent()
+                    }
+                } else {
+                    barContent()
                 }
             }
         ) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (isDarkTheater) Modifier else Modifier.padding(innerPadding))
+                    .background(containerBg)
+                    .padding(innerPadding)
             ) {
                 when {
                     contentKind == ViewerContentKind.UNSUPPORTED -> {
@@ -330,7 +290,9 @@ fun FileViewerDialog(
                     }
                     isResolving -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(
+                                color = if (isDarkTheater) Color.White else MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                     resolveError != null -> {
@@ -379,137 +341,6 @@ fun FileViewerDialog(
                         }
                     }
                 }
-
-                if (isDarkTheater) {
-                    val pillColor = Color(0xFF1A1D24).copy(alpha = 0.78f)
-                    val pillBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            color = pillColor,
-                            contentColor = Color.White,
-                            shape = CircleShape,
-                            border = pillBorder
-                        ) {
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("viewer_close_button")
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close viewer")
-                            }
-                        }
-
-                        Surface(
-                            color = pillColor,
-                            contentColor = Color.White,
-                            shape = CircleShape,
-                            border = pillBorder,
-                            modifier = Modifier.weight(1f, fill = false)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = currentEntry.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (metaText.isNotEmpty()) {
-                                    Text(
-                                        text = metaText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.weight(1f, fill = true))
-
-                        Surface(
-                            color = pillColor,
-                            contentColor = Color.White,
-                            shape = CircleShape,
-                            border = pillBorder
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            ) {
-                                if (state.items.size > 1) {
-                                    IconButton(
-                                        onClick = { onNavigateDelta(-1) },
-                                        enabled = state.currentIndex > 0,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("viewer_prev_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                            contentDescription = "Previous file"
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onNavigateDelta(1) },
-                                        enabled = state.currentIndex < state.items.lastIndex,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("viewer_next_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = "Next file"
-                                        )
-                                    }
-                                }
-                                if (contentKind == ViewerContentKind.IMAGE) {
-                                    IconButton(
-                                        onClick = { showWallpaperDialog = true },
-                                        enabled = !isResolving && resolveError == null,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("viewer_wallpaper_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Wallpaper,
-                                            contentDescription = stringResource(R.string.set_as_wallpaper)
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onShare(currentEntry) },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("viewer_share_button")
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = "Share")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                SnackbarHost(
-                    hostState = viewerSnackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                )
             }
         }
     }
@@ -690,6 +521,189 @@ fun FileViewerDialog(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ViewerBottomBar(
+    title: String,
+    metaText: String,
+    hasSiblings: Boolean,
+    canNavigatePrev: Boolean,
+    canNavigateNext: Boolean,
+    showWallpaperAction: Boolean,
+    wallpaperEnabled: Boolean,
+    onClose: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSetWallpaper: () -> Unit,
+    onShare: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("viewer_bottom_bar")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("viewer_title_text")
+                )
+                if (metaText.isNotEmpty()) {
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("viewer_meta_text")
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalIconButton(
+                    onClick = onClose,
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("viewer_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close viewer"
+                    )
+                }
+
+                if (hasSiblings) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = onPrev,
+                            enabled = canNavigatePrev,
+                            shape = RoundedCornerShape(
+                                topStart = 22.dp,
+                                bottomStart = 22.dp,
+                                topEnd = 8.dp,
+                                bottomEnd = 8.dp
+                            ),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier
+                                .size(width = 44.dp, height = 44.dp)
+                                .testTag("viewer_prev_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Previous file"
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = onNext,
+                            enabled = canNavigateNext,
+                            shape = RoundedCornerShape(
+                                topStart = 8.dp,
+                                bottomStart = 8.dp,
+                                topEnd = 22.dp,
+                                bottomEnd = 22.dp
+                            ),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier
+                                .size(width = 44.dp, height = 44.dp)
+                                .testTag("viewer_next_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Next file"
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (showWallpaperAction) {
+                    FilledTonalIconButton(
+                        onClick = onSetWallpaper,
+                        enabled = wallpaperEnabled,
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("viewer_wallpaper_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = stringResource(R.string.set_as_wallpaper)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onShare,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .testTag("viewer_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Share",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -992,7 +1006,6 @@ private fun ViewerAudioSurface(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = 20.dp)
-            .navigationBarsPadding()
             .testTag("viewer_audio_surface"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -1231,7 +1244,6 @@ private fun ViewerPdfSurface(
                         shape = CircleShape,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
                             .padding(bottom = 16.dp)
                     ) {
                         Text(
