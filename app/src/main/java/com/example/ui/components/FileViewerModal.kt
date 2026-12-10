@@ -1,7 +1,9 @@
 package com.example.ui.components
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.text.format.DateUtils
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -15,6 +17,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,15 +25,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,6 +44,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -63,6 +70,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -93,15 +101,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -113,9 +122,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -199,39 +207,64 @@ fun FileViewerDialog(
         )
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        val backProgress = remember { mutableFloatStateOf(0f) }
-        PredictiveBackHandler {
-            try {
-                it.collect { backProgress.floatValue = it.progress }
-                backProgress.floatValue = 0f
-                onDismiss()
-            } catch (_: CancellationException) {
-                backProgress.floatValue = 0f
+    val view = LocalView.current
+    val systemInDarkTheme = isSystemInDarkTheme()
+    DisposableEffect(view, isDarkTheater, systemInDarkTheme) {
+        val window = context.findHostActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (controller != null && isDarkTheater) {
+            val prevStatus = controller.isAppearanceLightStatusBars
+            val prevNav = controller.isAppearanceLightNavigationBars
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+            onDispose {
+                controller.isAppearanceLightStatusBars = prevStatus
+                controller.isAppearanceLightNavigationBars = prevNav
             }
-        }
-
-        val containerBg = if (isDarkTheater) Color(0xFF0E1014) else MaterialTheme.colorScheme.background
-        val countText = if (state.items.size > 1) {
-            "${state.currentIndex + 1} / ${state.items.size}"
         } else {
-            ""
+            onDispose { }
         }
-        val sizeText = if (currentEntry.sizeBytes > 0L) {
-            FileBrowserRepository.formatCompactBytes(currentEntry.sizeBytes)
-        } else {
-            ""
-        }
-        val metaText = listOf(countText, sizeText)
-            .filter { it.isNotEmpty() }
-            .joinToString(" • ")
+    }
 
+    val backProgress = remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler {
+        try {
+            it.collect { backProgress.floatValue = it.progress }
+            backProgress.floatValue = 0f
+            onDismiss()
+        } catch (_: CancellationException) {
+            backProgress.floatValue = 0f
+        }
+    }
+
+    val containerBg = if (isDarkTheater) Color(0xFF0E1014) else MaterialTheme.colorScheme.background
+    val countText = if (state.items.size > 1) {
+        "${state.currentIndex + 1} / ${state.items.size}"
+    } else {
+        ""
+    }
+    val sizeText = if (currentEntry.sizeBytes > 0L) {
+        FileBrowserRepository.formatCompactBytes(currentEntry.sizeBytes)
+    } else {
+        ""
+    }
+    val metaText = listOf(countText, sizeText)
+        .filter { it.isNotEmpty() }
+        .joinToString(" • ")
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(containerBg)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+    ) {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -243,6 +276,7 @@ fun FileViewerDialog(
                 }
                 .testTag("file_viewer_dialog"),
             containerColor = containerBg,
+            contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = {
                 SnackbarHost(
                     hostState = viewerSnackbarHostState,
@@ -279,7 +313,8 @@ fun FileViewerDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(containerBg)
-                    .padding(innerPadding)
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
             ) {
                 when {
                     contentKind == ViewerContentKind.UNSUPPORTED -> {
@@ -540,26 +575,29 @@ private fun ViewerBottomBar(
     onShare: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(28.dp),
+        shape = RectangleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 4.dp,
-        shadowElevation = 6.dp,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        ),
+        tonalElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag("viewer_bottom_bar")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                        )
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -703,8 +741,15 @@ private fun ViewerBottomBar(
                     )
                 }
             }
+            }
         }
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 @Composable
@@ -1005,6 +1050,7 @@ private fun ViewerAudioSurface(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 20.dp)
             .testTag("viewer_audio_surface"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1591,6 +1637,7 @@ private fun ViewerUnsupportedSurface(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp)
             .testTag("viewer_unsupported_surface"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1664,6 +1711,7 @@ private fun ViewerErrorSurface(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

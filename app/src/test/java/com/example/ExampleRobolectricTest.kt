@@ -3232,10 +3232,14 @@ class ExampleRobolectricTest {
                         composeRule.onAllNodesWithTag("viewer_bottom_bar").fetchSemanticsNodes().isNotEmpty() &&
                         composeRule.onAllNodesWithTag("viewer_wallpaper_button").fetchSemanticsNodes().isNotEmpty()
                 }
+                val dialogBounds = composeRule.onNodeWithTag("file_viewer_dialog").getBoundsInRoot()
                 val imageBounds = composeRule.onNodeWithTag("viewer_image_surface").getBoundsInRoot()
                 val bottomBarBounds = composeRule.onNodeWithTag("viewer_bottom_bar").getBoundsInRoot()
                 val closeBounds = composeRule.onNodeWithTag("viewer_close_button").getBoundsInRoot()
                 val shareBounds = composeRule.onNodeWithTag("viewer_share_button").getBoundsInRoot()
+                assertEquals(dialogBounds.left.value, bottomBarBounds.left.value, 0.5f)
+                assertEquals(dialogBounds.right.value, bottomBarBounds.right.value, 0.5f)
+                assertEquals(dialogBounds.bottom.value, bottomBarBounds.bottom.value, 0.5f)
                 assertTrue(imageBounds.bottom <= bottomBarBounds.top)
                 assertTrue(closeBounds.top >= bottomBarBounds.top && closeBounds.bottom <= bottomBarBounds.bottom)
                 assertTrue(shareBounds.top >= bottomBarBounds.top && shareBounds.bottom <= bottomBarBounds.bottom)

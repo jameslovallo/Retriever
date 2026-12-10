@@ -383,6 +383,23 @@ fun RoverHomeScreen(
                     .padding(innerPadding)
             )
         }
+
+        uiState.viewer?.let { viewerState ->
+            FileViewerDialog(
+                state = viewerState,
+                viewerRepository = viewerRepository,
+                thumbnailManager = thumbnailManager,
+                onNavigateDelta = onNavigateViewer,
+                onShare = { entry ->
+                    onShareEntries(listOf(entry)) { intent ->
+                        runCatching { context.startActivity(intent) }
+                    }
+                },
+                onExtractArchive = onExtractArchive,
+                onShowMessage = onShowMessage,
+                onDismiss = onDismissViewer
+            )
+        }
     }
 
     if (showRemotesSheet) {
@@ -530,23 +547,6 @@ fun RoverHomeScreen(
             onSyncNow = onSyncVolume,
             onAddSecondAccount = onAddSecondAccountFromVolume,
             onDelete = onDeleteVolume
-        )
-    }
-
-    uiState.viewer?.let { viewerState ->
-        FileViewerDialog(
-            state = viewerState,
-            viewerRepository = viewerRepository,
-            thumbnailManager = thumbnailManager,
-            onNavigateDelta = onNavigateViewer,
-            onShare = { entry ->
-                onShareEntries(listOf(entry)) { intent ->
-                    runCatching { context.startActivity(intent) }
-                }
-            },
-            onExtractArchive = onExtractArchive,
-            onShowMessage = onShowMessage,
-            onDismiss = onDismissViewer
         )
     }
 
