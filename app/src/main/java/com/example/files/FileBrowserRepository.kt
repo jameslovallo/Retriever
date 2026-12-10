@@ -12,6 +12,7 @@ import com.example.model.GoogleDriveSafStatus
 import com.example.model.MountedRemote
 import com.example.model.RenameToken
 import com.example.model.SearchStorageGroup
+import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
@@ -99,7 +100,9 @@ class FileBrowserRepository(
                     localEngine.scanCategoryInternal(location.shortcut)
                         .filter { entry ->
                             entry.name.contains(cleanQuery, ignoreCase = true) &&
-                                (showHidden || !LocalStorageEngine.isHiddenOrSystemEntry(entry.name))
+                                (location.shortcut == ShortcutType.TRASH ||
+                                    showHidden ||
+                                    !LocalStorageEngine.isHiddenOrSystemEntry(entry.name))
                         }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -115,7 +118,11 @@ class FileBrowserRepository(
                     listOf(
                         SearchStorageGroup(
                             storage = internalStorage,
-                            entries = sortEntries(visibleRaw, sortConfig, foldersFirst = false)
+                            entries = sortEntries(
+                                visibleRaw,
+                                sortConfig,
+                                foldersFirst = location.shortcut == com.example.model.ShortcutType.TRASH
+                            )
                         )
                     )
                 }
@@ -347,7 +354,11 @@ class FileBrowserRepository(
             is BrowserLocation.Home -> emptyList()
             is BrowserLocation.Category -> {
                 val raw = localEngine.scanCategoryInternal(location.shortcut)
-                sortEntries(raw, sortConfig, foldersFirst = false)
+                sortEntries(
+                    raw,
+                    sortConfig,
+                    foldersFirst = location.shortcut == com.example.model.ShortcutType.TRASH
+                )
             }
             is BrowserLocation.Directory -> {
                 val raw = when (location.storage.kind) {
@@ -1119,7 +1130,13 @@ class FileBrowserRepository(
                     .substringBeforeLast('/', "")
                     .substringAfterLast('/', "Files")
                     .ifBlank { "Files" }
-                val dateStr = dateFmt.format(Date(entry.createdAtMs.takeIf { it > 0L } ?: entry.lastModifiedMs))
+                val dateStr = dateFmt.format(
+                    Date(
+                        entry.createdAtMs.takeIf { it > 0L }
+                            ?: entry.lastModifiedMs.takeIf { it > 0L }
+                            ?: System.currentTimeMillis()
+                    )
+                )
 
                 val built = buildString {
                     for (token in effectiveTokens) {

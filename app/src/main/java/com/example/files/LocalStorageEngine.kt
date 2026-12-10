@@ -201,8 +201,15 @@ class LocalStorageEngine(
     /**
      * Scans only internal storage by default and respects `.nomedia` files in directories
      * and their ancestors, sorting results by recent access descending.
+     *
+     * For [ShortcutType.TRASH], inspects trash directories from all common file managers
+     * (including Files by Google) across all local storages and returns both folders and files
+     * contained within them.
      */
     fun scanCategoryInternal(shortcut: ShortcutType, limit: Int = 500): List<BrowserEntry> {
+        if (shortcut == ShortcutType.TRASH) {
+            return scanTrashDirectories(limit = limit)
+        }
         val internalStorage = listLocalStorages().first()
         val root = File(internalStorage.rootPath)
         if (!root.exists() || !root.isDirectory) return emptyList()
@@ -259,6 +266,144 @@ class LocalStorageEngine(
             .take(limit)
     }
 
+    private fun scanTrashDirectories(limit: Int = 500): List<BrowserEntry> {
+        val storages = listLocalStorages()
+        val collected = mutableListOf<BrowserEntry>()
+        val seenIds = HashSet<String>()
+
+        for (storage in storages) {
+            val root = File(storage.rootPath)
+            if (!root.exists() || !root.isDirectory) continue
+            val trashDirs = discoverTrashDirectories(root)
+
+            for (trashDir in trashDirs) {
+                if (collected.size >= limit * 2) break
+                val contentDirs = resolveTrashContentDirectories(trashDir)
+                for (contentDir in contentDirs) {
+                    val children = runCatching { contentDir.listFiles() }.getOrNull() ?: continue
+                    for (child in children) {
+                        val name = child.name
+                        if (name == ".nomedia" ||
+                            com.example.model.isSystemUtilityFileName(name, child.isDirectory)
+                        ) {
+                            continue
+                        }
+                        val relPath = runCatching {
+                            child.relativeTo(root).path.replace(File.separatorChar, '/')
+                        }.getOrNull() ?: continue
+                        val entry = fileToEntry(child, relPath, storage)
+                        if (seenIds.add(entry.id)) {
+                            collected.add(entry)
+                        }
+                    }
+                }
+            }
+        }
+
+        return collected
+            .sortedByDescending { it.lastAccessedMs }
+            .take(limit)
+    }
+
+    private fun discoverTrashDirectories(root: File): List<File> {
+        val discovered = mutableListOf<File>()
+        val seenCanon = HashSet<String>()
+
+        fun addIfTrashDir(dir: File) {
+            if (!dir.exists() || !dir.isDirectory) return
+            val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (seenCanon.add(canon)) {
+                discovered.add(dir)
+            }
+        }
+
+        // 1. Explicit well-known file manager trash paths (Google Files, Samsung My Files, Solid,
+        // MiXplorer, ES File Explorer, MIUI/Xiaomi, OnePlus/ColorOS, Huawei, X-plore, FX, etc.)
+        for (relPath in KNOWN_TRASH_RELATIVE_PATHS) {
+            addIfTrashDir(File(root, relPath))
+        }
+
+        // 2. Top-level directories matching trash naming conventions (.FilesByGoogleTrash, .Trash,
+        // .Trash-1000, .Trashes, .recycle_bin, $RECYCLE.BIN, Trash, etc.)
+        root.listFiles()?.forEach { child ->
+            if (child.isDirectory && isTrashDirectoryName(child.name, allowUnprefixed = true)) {
+                addIfTrashDir(child)
+            }
+        }
+
+        // 3. Common user/media parent directories & file-manager containers that hold hidden trash folders
+        for (parentRel in COMMON_TRASH_PARENT_DIRS) {
+            val parentDir = File(root, parentRel)
+            if (!parentDir.exists() || !parentDir.isDirectory) continue
+            val allowUnprefixed = parentRel in FILE_MANAGER_PARENT_DIRS
+            parentDir.listFiles()?.forEach { child ->
+                if (child.isDirectory && isTrashDirectoryName(child.name, allowUnprefixed = allowUnprefixed)) {
+                    addIfTrashDir(child)
+                }
+            }
+        }
+
+        // 4. App-specific sandbox trash directories readable under Android/data/*/files and cache
+        val androidDataDir = File(root, "Android/data")
+        if (androidDataDir.exists() && androidDataDir.isDirectory) {
+            androidDataDir.listFiles()?.forEach { pkgDir ->
+                if (!pkgDir.isDirectory) return@forEach
+                for (sub in listOf("files", "cache")) {
+                    val container = File(pkgDir, sub)
+                    if (!container.exists() || !container.isDirectory) continue
+                    container.listFiles()?.forEach { candidate ->
+                        if (candidate.isDirectory && isTrashDirectoryName(candidate.name, allowUnprefixed = true)) {
+                            addIfTrashDir(candidate)
+                        }
+                    }
+                }
+            }
+        }
+
+        return discovered
+    }
+
+    private fun resolveTrashContentDirectories(trashDir: File): List<File> {
+        val nameLower = trashDir.name.lowercase(Locale.US)
+        // Freedesktop trash layout (.Trash / .Trash-1000): items reside in files/ alongside info/
+        if (nameLower == ".trash" || nameLower.startsWith(".trash-")) {
+            val filesSub = File(trashDir, "files")
+            if (filesSub.exists() && filesSub.isDirectory) {
+                val infoSub = File(trashDir, "info")
+                if (infoSub.exists() && infoSub.isDirectory) {
+                    return listOf(filesSub)
+                }
+                val otherDirect = trashDir.listFiles()?.filter {
+                    it.name != "files" && it.name != "info"
+                }.orEmpty()
+                if (otherDirect.isEmpty()) {
+                    return listOf(filesSub)
+                }
+            }
+        }
+        // macOS external volume .Trashes/<uid>/ layout
+        if (nameLower == ".trashes") {
+            val uidDirs = trashDir.listFiles()?.filter {
+                it.isDirectory && it.name.all { ch -> ch.isDigit() }
+            }.orEmpty()
+            if (uidDirs.isNotEmpty()) {
+                return uidDirs
+            }
+        }
+        return listOf(trashDir)
+    }
+
+    private fun isTrashDirectoryName(name: String, allowUnprefixed: Boolean): Boolean {
+        val lower = name.trim().lowercase(Locale.US)
+        if (lower.isEmpty()) return false
+        if (lower in PREFIXED_TRASH_DIR_NAMES) return true
+        if (lower.startsWith(".trash-")) return true
+        if (allowUnprefixed && (lower == "trash" || lower == "recycle" || lower == "recyclebin" || lower == "recycle_bin")) {
+            return true
+        }
+        return false
+    }
+
     private fun hasNoMediaAncestor(root: File, dir: File): Boolean {
         var cur: File? = dir
         val rootCanon = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
@@ -276,6 +421,7 @@ class LocalStorageEngine(
         return when (shortcut) {
             ShortcutType.DOWNLOADS -> true
             ShortcutType.RECENT -> true
+            ShortcutType.TRASH -> true
             ShortcutType.IMAGES -> ext in IMAGE_EXTS
             ShortcutType.VIDEOS -> ext in VIDEO_EXTS
             ShortcutType.AUDIO -> ext in AUDIO_EXTS
@@ -601,6 +747,121 @@ class LocalStorageEngine(
         private val DOC_EXTS = setOf(
             "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
             "txt", "md", "csv", "rtf", "odt", "ods", "odp", "epub", "json", "xml"
+        )
+
+        private val PREFIXED_TRASH_DIR_NAMES = setOf(
+            ".filesbygoogletrash",
+            ".trash",
+            ".trashes",
+            ".trashbin",
+            ".trashcan",
+            ".trash_bin",
+            ".recycle",
+            ".recyclebin",
+            ".recycle_bin",
+            ".recycle.bin",
+            ".samsungtrash",
+            ".deleted",
+            ".trashbin_cache",
+            "\$recycle.bin",
+            "recycler"
+        )
+
+        private val FILE_MANAGER_PARENT_DIRS = setOf(
+            ".FilesByGoogle",
+            ".estrongs",
+            ".solidexplorer",
+            ".mixplorer",
+            ".X-plore",
+            ".FileManager",
+            ".ColorOS",
+            ".OnePlus",
+            ".Huawei",
+            "Huawei",
+            "MIUI",
+            "MIUI/FileExplorer"
+        )
+
+        private val COMMON_TRASH_PARENT_DIRS = listOf(
+            "DCIM",
+            "Pictures",
+            "Movies",
+            "Music",
+            "Download",
+            "Downloads",
+            "Documents",
+            ".FilesByGoogle",
+            ".estrongs",
+            ".solidexplorer",
+            ".mixplorer",
+            ".X-plore",
+            ".FileManager",
+            ".ColorOS",
+            ".OnePlus",
+            ".Huawei",
+            "Huawei",
+            "MIUI",
+            "MIUI/FileExplorer"
+        )
+
+        private val KNOWN_TRASH_RELATIVE_PATHS = listOf(
+            // Google Files (Files by Google)
+            ".FilesByGoogleTrash",
+            ".FilesByGoogle/Trash",
+            ".FilesByGoogle/.Trash",
+            "Android/data/com.google.android.apps.nbu.files/files/Trash",
+            "Android/data/com.google.android.apps.nbu.files/files/.Trash",
+            "Android/data/com.google.android.apps.nbu.files/files/.FilesByGoogleTrash",
+            // Samsung My Files & Gallery
+            "Android/data/com.sec.android.app.myfiles/files/trash",
+            "Android/data/com.sec.android.app.myfiles/files/.trash",
+            "Android/data/com.sec.android.app.myfiles/cache/trash",
+            ".SamsungTrash",
+            // Solid Explorer
+            "Android/data/pl.solidexplorer2/files/trash",
+            "Android/data/pl.solidexplorer2/files/.trash",
+            "Android/data/pl.solidexplorer2/cache/trash",
+            ".solidexplorer/trash",
+            // MiXplorer
+            "Android/data/com.mixplorer/files/.trash",
+            "Android/data/com.mixplorer.silver/files/.trash",
+            "Android/data/com.mixplorer.beta/files/.trash",
+            ".mixplorer/.trash",
+            // ES File Explorer
+            ".estrongs/recycle",
+            ".estrongs/.recycle",
+            ".estrongs/.recycle_bin",
+            ".estrongs/recycle_bin",
+            // Xiaomi / MIUI File Explorer & Gallery
+            "MIUI/.recycle",
+            "MIUI/FileExplorer/.recycle",
+            "MIUI/Gallery/cloud/.trashBin",
+            "Android/data/com.mi.android.globalFileexplorer/files/.trash",
+            "Android/data/com.android.fileexplorer/files/.trash",
+            // OnePlus / OPPO / ColorOS / Realme
+            ".FileManager/.trash",
+            ".FileManager/.recycle",
+            ".ColorOS/.recycle",
+            ".OnePlus/.recycle",
+            "Android/data/com.oneplus.filemanager/files/.trash",
+            "Android/data/com.coloros.filemanager/files/.trash",
+            // Huawei / Honor Files
+            "Huawei/.trash",
+            ".Huawei/.recycle",
+            "Android/data/com.huawei.hidisk/files/.trash",
+            "Android/data/com.hihonor.hidisk/files/.trash",
+            // X-plore, FX, File Manager+, Amaze, Fossify, Simple File Manager, Total Commander, Astro
+            ".X-plore/Trash",
+            "Android/data/com.lonelycatgames.Xplore/files/Trash",
+            "Android/data/nextapp.fx/files/Trash",
+            "Android/data/nextapp.fx/files/.Trash",
+            "Android/data/com.alphainventor.filemanager/files/.trash",
+            "Android/data/com.alphainventor.filemanager/files/Trash",
+            "Android/data/com.amaze.filemanager/files/.trash",
+            "Android/data/org.fossify.filemanager/files/Trash",
+            "Android/data/com.simplemobiletools.filemanager.pro/files/Trash",
+            "Android/data/com.ghisler.android.TotalCommander/files/.trash",
+            "Android/data/com.metago.astro/files/.trash"
         )
     }
 }

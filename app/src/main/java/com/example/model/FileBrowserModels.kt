@@ -10,7 +10,8 @@ enum class ShortcutType(
     VIDEOS("VIDEOS", "Videos"),
     AUDIO("AUDIO", "Audio"),
     ARCHIVES("ARCHIVES", "Archives"),
-    RECENT("RECENT", "Recent");
+    RECENT("RECENT", "Recent"),
+    TRASH("TRASH", "Trash");
 
     companion object {
         val DEFAULT_SHORTCUTS = listOf(DOCUMENTS, DOWNLOADS, IMAGES, VIDEOS)
@@ -145,7 +146,7 @@ data class BrowserEntry(
             )
 
     companion object {
-        private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+        private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
         private val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v")
     }
 }

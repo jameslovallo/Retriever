@@ -263,6 +263,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     private var oauthJob: Job? = null
     private var loadJob: Job? = null
+    private var thumbnailPrefetchJob: Job? = null
     private var searchJob: Job? = null
     private var zipAndShareJob: Job? = null
 
@@ -531,6 +532,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         clearGlobalSearchInternal()
+        thumbnailPrefetchJob?.cancel()
         _selectedIds.value = emptySet()
         _location.value = BrowserLocation.Home
         _entries.value = emptyList()
@@ -839,12 +841,18 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reloadEntries(location: BrowserLocation, sortOverride: SortConfig? = null) {
         loadJob?.cancel()
+        thumbnailPrefetchJob?.cancel()
         loadJob = viewModelScope.launch {
             _isLoadingEntries.value = true
             val sort = sortOverride ?: uiState.value.browser.sortConfig
             val items = fileBrowserRepository.loadEntries(location, sort, _showHidden.value)
             _entries.value = items
             _isLoadingEntries.value = false
+            if (items.isNotEmpty()) {
+                thumbnailPrefetchJob = viewModelScope.launch {
+                    thumbnailManager.prefetchThumbnails(items)
+                }
+            }
         }
     }
 
@@ -874,11 +882,14 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferences.setSortConfig(next) }
         val loc = _location.value
         if (loc !is BrowserLocation.Home) {
-            val foldersFirst = loc is BrowserLocation.Directory
+            val foldersFirst = loc is BrowserLocation.Directory ||
+                (loc is BrowserLocation.Category && loc.shortcut == ShortcutType.TRASH)
             _entries.value = fileBrowserRepository.sortEntries(_entries.value, next, foldersFirst)
         }
         if (_isGlobalSearchActive.value && _searchGroups.value.isNotEmpty()) {
-            val searchFoldersFirst = _searchScope.value !is BrowserLocation.Category
+            val searchScope = _searchScope.value
+            val searchFoldersFirst = searchScope !is BrowserLocation.Category ||
+                searchScope.shortcut == ShortcutType.TRASH
             _searchGroups.update { groups ->
                 groups.map { grp ->
                     grp.copy(entries = fileBrowserRepository.sortEntries(grp.entries, next, foldersFirst = searchFoldersFirst))

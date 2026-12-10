@@ -3316,6 +3316,332 @@ class ExampleRobolectricTest {
             folder.deleteRecursively()
         }
     }
+
+    @Test
+    fun thumbnailManagerCachesLocallyAcrossAllProvidersAndPrefetchesDirectory(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        val tempRoot = File(app.cacheDir, "thumb_providers_${System.currentTimeMillis()}").apply { mkdirs() }
+        val thumbManager = app.thumbnailManager
+        thumbManager.cacheDirectory().deleteRecursively()
+        thumbManager.clearMemoryCacheForTesting()
+
+        fun pngBytes(color: Int): ByteArray {
+            val bmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bmp.recycle()
+            return out.toByteArray()
+        }
+
+        val internalFile = File(tempRoot, "internal_photo.png").apply { writeBytes(pngBytes(android.graphics.Color.RED)) }
+        val externalFile = File(tempRoot, "sd_photo.png").apply { writeBytes(pngBytes(android.graphics.Color.BLUE)) }
+        val safFile = File(tempRoot, "saf_photo.png").apply { writeBytes(pngBytes(android.graphics.Color.GREEN)) }
+        val remotePng = pngBytes(android.graphics.Color.YELLOW)
+
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val remoteHits = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverThread = Thread {
+            while (running.get()) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                runCatching {
+                    sock.use { s ->
+                        val reader = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val requestLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val out = s.getOutputStream()
+                        when {
+                            requestLine.startsWith("PROPFIND ") -> {
+                                val xml = """<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"""
+                                val body = xml.toByteArray(Charsets.UTF_8)
+                                out.write("HTTP/1.1 207 Multi-Status\r\nContent-Type: application/xml\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                out.write(body)
+                            }
+                            requestLine.startsWith("GET /dav/cloud_photo.png") -> {
+                                remoteHits.incrementAndGet()
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${remotePng.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                out.write(remotePng)
+                            }
+                            else -> {
+                                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val safAuthority = "com.example.test.saf.thumbs"
+        val safProviderInfo = ProviderInfo().apply {
+            authority = safAuthority
+            exported = true
+        }
+        val testSafProvider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: android.net.Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): android.database.Cursor? = null
+            override fun getType(uri: android.net.Uri): String = "image/png"
+            override fun insert(uri: android.net.Uri, values: android.content.ContentValues?): android.net.Uri? = null
+            override fun delete(uri: android.net.Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(
+                uri: android.net.Uri,
+                values: android.content.ContentValues?,
+                selection: String?,
+                selectionArgs: Array<out String>?
+            ): Int = 0
+            override fun openFile(uri: android.net.Uri, mode: String): android.os.ParcelFileDescriptor =
+                android.os.ParcelFileDescriptor.open(safFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        testSafProvider.attachInfo(app, safProviderInfo)
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(safAuthority, testSafProvider)
+
+        var mountedRemoteId: String? = null
+        try {
+            assertTrue(thumbManager.cacheDirectory().canonicalPath.startsWith(app.filesDir.canonicalPath))
+
+            val internalEntry = BrowserEntry(
+                id = internalFile.absolutePath,
+                name = internalFile.name,
+                path = internalFile.absolutePath,
+                isDirectory = false,
+                sizeBytes = internalFile.length(),
+                createdAtMs = 1000L,
+                lastModifiedMs = 1000L,
+                lastAccessedMs = 1000L,
+                mimeType = "image/png",
+                extension = "png",
+                storageId = "internal",
+                storageKind = StorageKind.INTERNAL
+            )
+            val externalEntry = BrowserEntry(
+                id = externalFile.absolutePath,
+                name = externalFile.name,
+                path = externalFile.absolutePath,
+                isDirectory = false,
+                sizeBytes = externalFile.length(),
+                createdAtMs = 2000L,
+                lastModifiedMs = 2000L,
+                lastAccessedMs = 2000L,
+                mimeType = "image/png",
+                extension = "png",
+                storageId = "external:sd1",
+                storageKind = StorageKind.EXTERNAL
+            )
+            val safEntry = BrowserEntry(
+                id = "saf::doc_saf_1",
+                name = "saf_photo.png",
+                path = "doc_saf_1",
+                isDirectory = false,
+                sizeBytes = safFile.length(),
+                createdAtMs = 0L,
+                lastModifiedMs = 0L,
+                lastAccessedMs = 0L,
+                mimeType = "image/png",
+                extension = "png",
+                storageId = com.example.files.SafDriveBridge.DRIVE_SAF_STORAGE_ID,
+                storageKind = StorageKind.SAF_TREE,
+                treeUri = "content://$safAuthority/tree/root"
+            )
+
+            val webdavProvider = RcloneProviderCatalog.findById("webdav")!!
+            val mounted = app.repository.mountNewRemote(
+                provider = webdavProvider,
+                volumeName = "ThumbDav_${System.currentTimeMillis()}",
+                accountLabel = "tester",
+                configFields = mapOf("url" to "http://127.0.0.1:${server.localPort}/dav")
+            ).getOrThrow()
+            mountedRemoteId = mounted.id
+
+            val remoteEntry = BrowserEntry(
+                id = "${mounted.id}:cloud_photo.png",
+                name = "cloud_photo.png",
+                path = "cloud_photo.png",
+                isDirectory = false,
+                sizeBytes = remotePng.size.toLong(),
+                createdAtMs = 5000L,
+                lastModifiedMs = 5000L,
+                lastAccessedMs = 5000L,
+                mimeType = "image/png",
+                extension = "png",
+                storageId = "remote:${mounted.id}",
+                storageKind = StorageKind.REMOTE,
+                remoteId = mounted.id
+            )
+
+            assertNotNull(thumbManager.loadThumbnail(internalEntry))
+            assertNotNull(thumbManager.loadThumbnail(externalEntry))
+            assertNotNull(thumbManager.loadThumbnail(safEntry))
+            assertNotNull(thumbManager.loadThumbnail(remoteEntry))
+            assertEquals(1, remoteHits.get())
+
+            assertTrue(thumbManager.isDiskCached(internalEntry))
+            assertTrue(thumbManager.isDiskCached(externalEntry))
+            assertTrue(thumbManager.isDiskCached(safEntry))
+            assertTrue(thumbManager.isDiskCached(remoteEntry))
+
+            // Delete original sources & clear memory cache: new manager instance must load from persistent filesDir cache
+            internalFile.delete()
+            externalFile.delete()
+            safFile.delete()
+            app.repository.rcloneEngine.getLocalMountDir(mounted.id).deleteRecursively()
+            thumbManager.clearMemoryCacheForTesting()
+
+            val freshManager = com.example.files.ThumbnailManager(app, app.repository)
+            assertNotNull(freshManager.loadThumbnail(internalEntry))
+            assertNotNull(freshManager.loadThumbnail(externalEntry))
+            assertNotNull(freshManager.loadThumbnail(safEntry))
+            assertNotNull(freshManager.loadThumbnail(remoteEntry))
+            assertEquals(1, remoteHits.get())
+
+            // Directory prefetch populates disk cache for image entries and skips directories
+            val batchA = File(tempRoot, "batch_a.png").apply { writeBytes(pngBytes(android.graphics.Color.CYAN)) }
+            val batchB = File(tempRoot, "batch_b.png").apply { writeBytes(pngBytes(android.graphics.Color.MAGENTA)) }
+            val folderEntry = BrowserEntry(
+                id = File(tempRoot, "sub").apply { mkdirs() }.absolutePath,
+                name = "sub",
+                path = File(tempRoot, "sub").absolutePath,
+                isDirectory = true,
+                sizeBytes = 0L,
+                createdAtMs = 1L,
+                lastModifiedMs = 1L,
+                lastAccessedMs = 1L,
+                mimeType = DocumentsContract.Document.MIME_TYPE_DIR,
+                extension = "",
+                storageId = "internal",
+                storageKind = StorageKind.INTERNAL
+            )
+            val entryA = internalEntry.copy(id = batchA.absolutePath, name = batchA.name, path = batchA.absolutePath, sizeBytes = batchA.length())
+            val entryB = internalEntry.copy(id = batchB.absolutePath, name = batchB.name, path = batchB.absolutePath, sizeBytes = batchB.length())
+
+            freshManager.prefetchThumbnails(listOf(folderEntry, entryA, entryB))
+            assertFalse(freshManager.isDiskCached(folderEntry))
+            assertTrue(freshManager.isDiskCached(entryA))
+            assertTrue(freshManager.isDiskCached(entryB))
+        } finally {
+            running.set(false)
+            runCatching { server.close() }
+            serverThread.join(1000)
+            mountedRemoteId?.let { id -> runCatching { app.repository.unmountAndDeleteRemote(id) } }
+            thumbManager.cacheDirectory().deleteRecursively()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port")
+    fun trashCategoryIsDisabledByDefaultInFavoritesAndShowsFoldersAndFilesFromTrashDirectories() {
+        assertFalse(ShortcutType.TRASH in ShortcutType.DEFAULT_SHORTCUTS)
+
+        val app = ApplicationProvider.getApplicationContext<RoverApplication>()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+
+        // 1. Unit verification across common Android/desktop file manager trash conventions
+        val isolatedRoot = File(app.cacheDir, "trash_engine_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val googleTrash = File(isolatedRoot, ".FilesByGoogleTrash").apply { mkdirs() }
+            val googleTrashFolder = File(googleTrash, "Old Album").apply { mkdirs() }
+            File(googleTrashFolder, "inside_album.txt").writeText("inside")
+            File(googleTrash, "deleted_receipt.pdf").writeText("pdf")
+            File(googleTrash, ".nomedia").writeText("")
+
+            val freedesktopFiles = File(isolatedRoot, ".Trash-1000/files").apply { mkdirs() }
+            val freedesktopInfo = File(isolatedRoot, ".Trash-1000/info").apply { mkdirs() }
+            File(freedesktopFiles, "linux_notes.txt").writeText("notes")
+            File(freedesktopInfo, "linux_notes.txt.trashinfo").writeText("[Trash Info]")
+
+            val solidTrash = File(isolatedRoot, ".recycle_bin").apply { mkdirs() }
+            File(solidTrash, "Solid Trashed Folder").mkdirs()
+
+            val esTrash = File(isolatedRoot, ".estrongs/recycle").apply { mkdirs() }
+            File(esTrash, "es_video.mp4").writeText("vid")
+
+            val googleNbuTrash = File(isolatedRoot, "Android/data/com.google.android.apps.nbu.files/files/Trash").apply { mkdirs() }
+            File(googleNbuTrash, "nbu_doc.txt").writeText("nbu")
+
+            val engine = LocalStorageEngine(app, internalRootOverride = isolatedRoot)
+            val trashEntries = engine.scanCategoryInternal(ShortcutType.TRASH)
+            val names = trashEntries.map { it.name }.toSet()
+
+            assertTrue(names.contains("Old Album"))
+            assertTrue(names.contains("deleted_receipt.pdf"))
+            assertTrue(names.contains("linux_notes.txt"))
+            assertTrue(names.contains("Solid Trashed Folder"))
+            assertTrue(names.contains("es_video.mp4"))
+            assertTrue(names.contains("nbu_doc.txt"))
+            assertFalse(names.contains(".nomedia"))
+            assertFalse(names.contains("linux_notes.txt.trashinfo"))
+            assertTrue(trashEntries.first { it.name == "Old Album" }.isDirectory)
+            assertTrue(trashEntries.first { it.name == "Solid Trashed Folder" }.isDirectory)
+        } finally {
+            isolatedRoot.deleteRecursively()
+        }
+
+        // 2. End-to-end UI verification: disabled by default in Favorites, enable via customize sheet, browse folders & files
+        val internalRoot = app.fileBrowserRepository.localEngine.getInternalRoot()
+        val ts = System.currentTimeMillis()
+        val realGoogleTrash = File(internalRoot, ".FilesByGoogleTrash")
+        val hadGoogleTrash = realGoogleTrash.exists()
+        realGoogleTrash.mkdirs()
+        val trashedFolder = File(realGoogleTrash, "TrashedTrip_$ts").apply { mkdirs() }
+        File(trashedFolder, "nested_ticket.txt").writeText("ticket")
+        val trashedFile = File(realGoogleTrash, "trashed_note_$ts.txt").apply { writeText("deleted note") }
+        val prefs = RoverPreferences(app)
+
+        try {
+            runBlocking { prefs.setHomeShortcuts(ShortcutType.DEFAULT_SHORTCUTS) }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("files_home_view").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("shortcut_card_trash").assertDoesNotExist()
+
+                composeRule.onNodeWithTag("customize_shortcuts_button").performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("customize_shortcut_trash").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("customize_shortcut_trash").performScrollTo().performClick()
+                composeRule.waitForIdle()
+                scenario.onActivity { EspressoCompat.pressBack(it) }
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithTag("shortcut_card_trash").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("shortcut_card_trash").assertIsDisplayed().performClick()
+
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText(trashedFolder.name).fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithText(trashedFile.name).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText(trashedFolder.name).assertIsDisplayed()
+                composeRule.onNodeWithText(trashedFile.name).assertIsDisplayed()
+
+                composeRule.onNodeWithText(trashedFolder.name).performClick()
+                composeRule.waitUntil(timeoutMillis = 3_000) {
+                    composeRule.onAllNodesWithText("nested_ticket.txt").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("nested_ticket.txt").assertIsDisplayed()
+            }
+        } finally {
+            runBlocking { prefs.setHomeShortcuts(ShortcutType.DEFAULT_SHORTCUTS) }
+            trashedFolder.deleteRecursively()
+            trashedFile.delete()
+            if (!hadGoogleTrash && realGoogleTrash.listFiles().isNullOrEmpty()) {
+                realGoogleTrash.delete()
+            }
+        }
+    }
 }
 
 private object EspressoCompat {

@@ -978,6 +978,7 @@ class RcloneEngine(private val context: Context) {
         var displayName = ""
         var size = 0L
         var contentType = ""
+        var lastModifiedMs = 0L
         var isDir = false
         var inResponse = false
         var currentTag = ""
@@ -993,6 +994,7 @@ class RcloneEngine(private val context: Context) {
                         displayName = ""
                         size = 0L
                         contentType = ""
+                        lastModifiedMs = 0L
                         isDir = false
                     } else if (inResponse && currentTag.equals("collection", ignoreCase = true)) {
                         isDir = true
@@ -1007,6 +1009,7 @@ class RcloneEngine(private val context: Context) {
                                 currentTag.equals("displayname", ignoreCase = true) -> displayName = text
                                 currentTag.equals("getcontentlength", ignoreCase = true) -> size = text.toLongOrNull() ?: 0L
                                 currentTag.equals("getcontenttype", ignoreCase = true) -> contentType = text
+                                currentTag.equals("getlastmodified", ignoreCase = true) -> lastModifiedMs = parseHttpDate(text)
                             }
                         }
                     }
@@ -1029,7 +1032,7 @@ class RcloneEngine(private val context: Context) {
                                         name = name,
                                         mimeType = if (isDir) android.provider.DocumentsContract.Document.MIME_TYPE_DIR else contentType.ifBlank { guessMimeType(name) },
                                         sizeBytes = size,
-                                        lastModifiedMs = System.currentTimeMillis(),
+                                        lastModifiedMs = lastModifiedMs,
                                         isDirectory = isDir
                                     )
                                 )
@@ -1044,8 +1047,26 @@ class RcloneEngine(private val context: Context) {
         return items
     }
 
+    private fun parseHttpDate(value: String): Long {
+        if (value.isBlank()) return 0L
+        val formats = listOf(
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",
+            "EEE MMM d HH:mm:ss yyyy"
+        )
+        for (pattern in formats) {
+            runCatching {
+                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                sdf.parse(value)?.time?.let { return it }
+            }
+        }
+        return parseIso8601(value)
+    }
+
     private fun parseIso8601(value: String): Long {
-        if (value.isBlank()) return System.currentTimeMillis()
+        if (value.isBlank()) return 0L
         val formats = listOf(
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -1059,7 +1080,7 @@ class RcloneEngine(private val context: Context) {
                 sdf.parse(value)?.time?.let { return it }
             }
         }
-        return System.currentTimeMillis()
+        return 0L
     }
 
     companion object {

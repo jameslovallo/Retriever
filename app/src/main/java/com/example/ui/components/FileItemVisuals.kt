@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
@@ -69,6 +70,7 @@ fun shortcutIcon(shortcut: ShortcutType): ImageVector = when (shortcut) {
     ShortcutType.AUDIO -> Icons.Rounded.AudioFile
     ShortcutType.ARCHIVES -> ImageVector.vectorResource(R.drawable.folder_zip_24)
     ShortcutType.RECENT -> Icons.Rounded.History
+    ShortcutType.TRASH -> Icons.Rounded.DeleteOutline
 }
 
 @Composable

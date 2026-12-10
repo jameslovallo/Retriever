@@ -786,7 +786,7 @@ class GoogleDriveApiClient(
         }
 
         private fun parseIso8601(value: String): Long {
-            if (value.isBlank()) return System.currentTimeMillis()
+            if (value.isBlank()) return 0L
             val formats = listOf(
                 "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
                 "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -800,7 +800,7 @@ class GoogleDriveApiClient(
                     sdf.parse(value)?.time?.let { return it }
                 }
             }
-            return System.currentTimeMillis()
+            return 0L
         }
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.PinnedFavorite
 import com.example.model.ShortcutType
@@ -89,6 +90,7 @@ fun ShortcutCustomizeSheet(
                             }
                             onUpdateShortcuts(updated)
                         }
+                        .testTag("customize_shortcut_${shortcut.id.lowercase()}")
                 ) {
                     Row(
                         modifier = Modifier
