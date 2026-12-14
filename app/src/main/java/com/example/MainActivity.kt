@@ -134,7 +134,18 @@ class MainActivity : ComponentActivity() {
                             val relPath = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_RELATIVE_PATH).orEmpty()
                             val safDocId = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_SAF_DOC_ID)
                             val safLabel = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_OPEN_SAF_LABEL)
-                            viewModel.openStorageDirectoryById(storageId, relPath, safDocId, safLabel)
+                            val statusMessage = navIntent.getStringExtra(ShareToPickerActivity.EXTRA_STATUS_MESSAGE)
+                            if (statusMessage == null) {
+                                viewModel.openStorageDirectoryById(storageId, relPath, safDocId, safLabel)
+                            } else {
+                                viewModel.showDestinationStatusMessage(
+                                    statusMessage,
+                                    storageId,
+                                    relPath,
+                                    safDocId,
+                                    safLabel
+                                )
+                            }
                         }
                         pendingNavIntentState.value = null
                     }

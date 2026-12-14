@@ -92,11 +92,11 @@ class ShareToPickerActivity : ComponentActivity() {
                             result.fold(
                                 onSuccess = { count ->
                                     val destLabel = destinationLabel(dest)
-                                    Toast.makeText(
-                                        this@ShareToPickerActivity,
-                                        "Saved $count item(s) to $destLabel",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    val savedMessage = getString(
+                                        R.string.share_saved_to_destination,
+                                        count,
+                                        destLabel
+                                    )
                                     if (openAfterSave) {
                                         val openIntent = Intent(
                                             this@ShareToPickerActivity,
@@ -105,6 +105,7 @@ class ShareToPickerActivity : ComponentActivity() {
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                             putExtra(EXTRA_OPEN_STORAGE_ID, dest.storage.id)
                                             putExtra(EXTRA_OPEN_RELATIVE_PATH, dest.relativePath)
+                                            putExtra(EXTRA_STATUS_MESSAGE, savedMessage)
                                             if (dest.storage.kind == StorageKind.SAF_TREE) {
                                                 val lastSaf = dest.safTrail.lastOrNull()
                                                 putExtra(EXTRA_OPEN_SAF_DOC_ID, lastSaf?.first ?: dest.relativePath)
@@ -112,6 +113,12 @@ class ShareToPickerActivity : ComponentActivity() {
                                             }
                                         }
                                         startActivity(openIntent)
+                                    } else {
+                                        Toast.makeText(
+                                            this@ShareToPickerActivity,
+                                            savedMessage,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                     finish()
                                 },
@@ -152,6 +159,7 @@ class ShareToPickerActivity : ComponentActivity() {
         const val EXTRA_OPEN_RELATIVE_PATH = "extra_open_relative_path"
         const val EXTRA_OPEN_SAF_DOC_ID = "extra_open_saf_doc_id"
         const val EXTRA_OPEN_SAF_LABEL = "extra_open_saf_label"
+        const val EXTRA_STATUS_MESSAGE = "extra_status_message"
 
         fun extractIncomingItems(
             intent: Intent?,

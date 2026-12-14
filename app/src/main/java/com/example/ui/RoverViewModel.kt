@@ -210,6 +210,8 @@ data class RoverUiState(
     val viewer: FileViewerState? = null,
     val pendingApkEntry: BrowserEntry? = null,
     val statusMessage: String? = null,
+    val statusActionMessage: String? = null,
+    val statusActionDestination: BrowserLocation.Directory? = null,
     val drawerState: NavigationDrawerState = NavigationDrawerState(),
     val browser: FileBrowserState = FileBrowserState()
 )
@@ -245,6 +247,8 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val _viewerState = MutableStateFlow<FileViewerState?>(null)
     private val _pendingApkEntry = MutableStateFlow<BrowserEntry?>(null)
     private val _statusMessage = MutableStateFlow<String?>(null)
+    private val _statusActionMessage = MutableStateFlow<String?>(null)
+    private val _statusActionDestination = MutableStateFlow<BrowserLocation.Directory?>(null)
     private val _googleDriveSaf = MutableStateFlow(SafDriveBridge.detectGoogleDriveSaf(application))
 
     private val _location = MutableStateFlow<BrowserLocation>(BrowserLocation.Home)
@@ -391,15 +395,23 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         Triple(all, sortedRemotes, runtime)
     }
 
+    private val statusUiFlow = combine(
+        _statusMessage,
+        _statusActionMessage,
+        _statusActionDestination
+    ) { message, actionMessage, actionDestination ->
+        Triple(message, actionMessage, actionDestination)
+    }
+
     val uiState: StateFlow<RoverUiState> = combine(
         remotesUiFlow,
         _authFlow,
         combine(_managingVolumeId, _viewerState, _pendingApkEntry) { mId, viewer, apk ->
             Triple(mId, viewer, apk)
         },
-        _statusMessage,
+        statusUiFlow,
         browserUiFlow
-    ) { remCore, auth, manageViewerApk, msg, browser ->
+    ) { remCore, auth, manageViewerApk, status, browser ->
         val (providersList, remotes, runtime) = remCore
         val (managingId, viewer, apkEntry) = manageViewerApk
         RoverUiState(
@@ -411,7 +423,9 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             managingVolume = remotes.firstOrNull { it.id == managingId },
             viewer = viewer,
             pendingApkEntry = apkEntry,
-            statusMessage = msg,
+            statusMessage = status.first,
+            statusActionMessage = status.second,
+            statusActionDestination = status.third,
             drawerState = browser.drawerState,
             browser = browser
         )
@@ -1230,7 +1244,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
                 when (info.state) {
                     androidx.work.WorkInfo.State.SUCCEEDED -> {
                         val count = info.outputData.getInt(TransferWorker.KEY_COMPLETED_COUNT, 0)
-                        _statusMessage.value = if (isMove) "Moved $count item(s)" else "Copied $count item(s)"
+                        setStatusMessage(
+                            message = if (isMove) "Moved $count item(s)" else "Copied $count item(s)",
+                            actionDestination = destination
+                        )
                         if (isMove) adjustLocationAfterDirectoriesRemoved(entries)
                         refreshCurrentLocation()
                     }
@@ -1482,9 +1499,51 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+        _statusActionMessage.value = null
+        _statusActionDestination.value = null
     }
 
     fun showStatusMessage(message: String) {
+        setStatusMessage(message)
+    }
+
+    fun showDestinationStatusMessage(
+        message: String,
+        storageId: String,
+        relativePath: String,
+        safDocId: String? = null,
+        safLabel: String? = null
+    ) {
+        viewModelScope.launch {
+            val remotes = uiState.value.mountedRemotes.ifEmpty {
+                repository.observeMountedRemotes().first()
+            }
+            val saf = SafDriveBridge.detectGoogleDriveSaf(getApplication())
+            _googleDriveSaf.value = saf
+            val storages = fileBrowserRepository.listStorages(remotes, saf)
+            val storage = storages.firstOrNull { it.id == storageId }
+            val destination = when {
+                storage == null -> null
+                storage.kind == StorageKind.SAF_TREE -> {
+                    val trail = if (!safDocId.isNullOrBlank()) {
+                        listOf(safDocId to (safLabel?.takeIf { it.isNotBlank() } ?: "Folder"))
+                    } else {
+                        emptyList()
+                    }
+                    BrowserLocation.Directory(storage, safDocId.orEmpty(), trail)
+                }
+                else -> BrowserLocation.Directory(storage, relativePath)
+            }
+            setStatusMessage(message, destination)
+        }
+    }
+
+    private fun setStatusMessage(
+        message: String,
+        actionDestination: BrowserLocation.Directory? = null
+    ) {
+        _statusActionMessage.value = message.takeIf { actionDestination != null }
+        _statusActionDestination.value = actionDestination
         _statusMessage.value = message
     }
 

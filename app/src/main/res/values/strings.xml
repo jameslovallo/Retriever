@@ -37,6 +37,8 @@
     <string name="share_activity_label">Save</string>
     <string name="share_nothing_to_save">No files found to open or save</string>
     <string name="share_save_here">Save here</string>
+    <string name="share_saved_to_destination">Saved %1$d item(s) to %2$s</string>
+    <string name="show_file_in_destination">Show file in destination</string>
 
     <!-- Active Operations -->
     <string name="transfers_modal_title">Operations</string>

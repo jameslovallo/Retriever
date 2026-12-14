@@ -46,8 +46,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -180,6 +182,7 @@ fun RoverHomeScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val showFileInDestinationLabel = stringResource(R.string.show_file_in_destination)
     var showGoogleDriveSafSheet by remember { mutableStateOf(false) }
     var showRemotesSheet by remember { mutableStateOf(false) }
     var pendingExportConfig by remember { mutableStateOf<String?>(null) }
@@ -278,10 +281,25 @@ fun RoverHomeScreen(
         }
     }
 
-    LaunchedEffect(uiState.statusMessage) {
+    LaunchedEffect(uiState.statusMessage, uiState.statusActionMessage, uiState.statusActionDestination) {
         val msg = uiState.statusMessage
         if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
+            val destination = uiState.statusActionDestination.takeIf {
+                uiState.statusActionMessage == msg
+            }
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = destination?.let { showFileInDestinationLabel },
+                withDismissAction = destination != null,
+                duration = if (destination != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed && destination != null) {
+                onOpenBreadcrumbDirectory(
+                    destination.storage,
+                    destination.relativePath,
+                    destination.safTrail
+                )
+            }
             onClearStatus()
         }
     }
