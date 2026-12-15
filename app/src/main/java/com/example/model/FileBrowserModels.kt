@@ -51,6 +51,31 @@ data class PinnedFavorite(
     val treeUri: String? = null
 )
 
+sealed interface HomeFavorite {
+    val orderKey: String
+
+    data class Preset(val shortcut: ShortcutType) : HomeFavorite {
+        override val orderKey: String = "preset:${shortcut.id}"
+    }
+
+    data class Pinned(val favorite: PinnedFavorite) : HomeFavorite {
+        override val orderKey: String = "pinned:${favorite.id}"
+    }
+}
+
+fun orderedHomeFavorites(
+    shortcuts: List<ShortcutType>,
+    pinnedFavorites: List<PinnedFavorite>,
+    favoriteOrder: List<String>
+): List<HomeFavorite> {
+    val available = shortcuts.map { HomeFavorite.Preset(it) } +
+        pinnedFavorites.map { HomeFavorite.Pinned(it) }
+    val byKey = available.associateBy { it.orderKey }
+    val orderedKeys = favoriteOrder.distinct().filter { it in byKey }
+    val ordered = orderedKeys.mapNotNull(byKey::get)
+    return ordered + available.filterNot { it.orderKey in orderedKeys }
+}
+
 data class HiddenItem(
     val storageId: String,
     val storageKind: StorageKind,

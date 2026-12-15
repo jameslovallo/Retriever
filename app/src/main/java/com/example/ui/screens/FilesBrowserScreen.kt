@@ -161,6 +161,7 @@ import com.example.model.BrowserEntry
 import com.example.model.BrowserLocation
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
+import com.example.model.HomeFavorite
 import com.example.model.PinnedFavorite
 import com.example.model.RcloneProvider
 import com.example.model.RcloneProviderCatalog
@@ -326,6 +327,7 @@ fun FilesBrowserScreen(
     onToggleSortDirection: () -> Unit,
     onToggleShowHidden: (Boolean) -> Unit,
     onUpdateShortcuts: (List<ShortcutType>) -> Unit,
+    onUpdateFavoriteOrder: (List<String>) -> Unit,
     onRemovePinnedFavorite: (String) -> Unit,
     onToggleEntryFavorite: (BrowserEntry) -> Unit,
     onToggleEntriesHidden: (List<BrowserEntry>) -> Unit,
@@ -933,8 +935,7 @@ fun FilesBrowserScreen(
 
                         isHome -> {
                             HomeNavigationContent(
-                                shortcuts = state.shortcuts,
-                                pinnedFavorites = state.pinnedFavorites,
+                                favorites = state.orderedFavorites,
                                 storages = state.storages,
                                 currentLocation = state.location,
                                 isSearchActive = state.isSearchActive,
@@ -1049,8 +1050,7 @@ fun FilesBrowserScreen(
                             .testTag("home_slide_drawer")
                     ) {
                         HomeNavigationContent(
-                            shortcuts = state.shortcuts,
-                            pinnedFavorites = state.pinnedFavorites,
+                            favorites = state.orderedFavorites,
                             storages = state.storages,
                             currentLocation = state.location,
                             isSearchActive = state.isSearchActive && searchOwnedByDrawer,
@@ -1148,8 +1148,7 @@ fun FilesBrowserScreen(
                                 .testTag("home_slide_drawer")
                         ) {
                             HomeNavigationContent(
-                                shortcuts = state.shortcuts,
-                                pinnedFavorites = state.pinnedFavorites,
+                                favorites = state.orderedFavorites,
                                 storages = state.storages,
                                 currentLocation = state.location,
                                 isSearchActive = false,
@@ -1268,7 +1267,9 @@ fun FilesBrowserScreen(
         ShortcutCustomizeSheet(
             currentShortcuts = state.shortcuts,
             pinnedFavorites = state.pinnedFavorites,
+            favoriteOrder = state.favoriteOrder,
             onUpdateShortcuts = onUpdateShortcuts,
+            onUpdateFavoriteOrder = onUpdateFavoriteOrder,
             onRemovePinnedFavorite = onRemovePinnedFavorite,
             onDismiss = { showCustomizeSheet = false }
         )
@@ -1797,8 +1798,7 @@ private fun HeaderSearchPillBar(
 
 @Composable
 private fun HomeNavigationContent(
-    shortcuts: List<ShortcutType>,
-    pinnedFavorites: List<PinnedFavorite>,
+    favorites: List<HomeFavorite>,
     storages: List<StorageVolumeInfo>,
     currentLocation: BrowserLocation,
     isSearchActive: Boolean,
@@ -1944,64 +1944,74 @@ private fun HomeNavigationContent(
                 )
             }
 
-            items(shortcuts, key = { it.id }) { shortcut ->
-                val isActive = currentLocation is BrowserLocation.Category &&
-                    currentLocation.shortcut == shortcut
-                HomeSectionCard(
-                    icon = shortcutIcon(shortcut),
-                    label = shortcut.label,
-                    isActive = isActive,
-                    iconContainerColor = shortcutContainerColor(shortcut),
-                    iconContentColor = shortcutContentColor(shortcut),
-                    onClick = { onShortcutClick(shortcut) },
-                    modifier = Modifier.testTag("${tagPrefix}shortcut_card_${shortcut.id.lowercase()}")
-                )
-            }
-
-            items(pinnedFavorites, key = { it.id }) { fav ->
-                val isActive = currentLocation is BrowserLocation.Directory &&
-                    currentLocation.storage.id == fav.storageId &&
-                    currentLocation.relativePath.trim('/') == fav.relativePath.trim('/')
-                val dropDest = remember(fav, storages, isDrawerContainer) {
-                    if (isDrawerContainer) {
-                        resolveDirectoryForPinnedFavorite(fav, storages)
-                    } else {
-                        null
-                    }
-                }
-                val dropTarget = remember(fav, dropDest) {
-                    dropDest?.let { FileDragDropTarget.SidebarFavoriteFolder(fav, it) }
-                }
-                if (isDrawerContainer && dragController != null && dropTarget != null) {
-                    DisposableEffect(dropTarget.key) {
-                        onDispose {
-                            dragController.unregisterDropTarget(dropTarget.key)
-                        }
-                    }
-                }
-                val isDropHovered = isDrawerContainer &&
-                    dropTarget != null &&
-                    dragController?.hoveredTarget?.key == dropTarget.key
-                HomeSectionCard(
-                    icon = Icons.Rounded.Folder,
-                    label = fav.label,
-                    isActive = isActive,
-                    isDragDropHovered = isDropHovered,
-                    onClick = { onPinnedFavoriteClick(fav) },
-                    modifier = Modifier
-                        .then(
-                            if (isDrawerContainer && dragController != null && dropTarget != null) {
-                                Modifier.onGloballyPositioned { coords ->
-                                    if (coords.isAttached) {
-                                        dragController.registerDropTarget(dropTarget, coords.boundsInRoot())
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            }
+            items(favorites, key = { it.orderKey }) { favorite ->
+                when (favorite) {
+                    is HomeFavorite.Preset -> {
+                        val shortcut = favorite.shortcut
+                        val isActive = currentLocation is BrowserLocation.Category &&
+                            currentLocation.shortcut == shortcut
+                        HomeSectionCard(
+                            icon = shortcutIcon(shortcut),
+                            label = shortcut.label,
+                            isActive = isActive,
+                            iconContainerColor = shortcutContainerColor(shortcut),
+                            iconContentColor = shortcutContentColor(shortcut),
+                            onClick = { onShortcutClick(shortcut) },
+                            modifier = Modifier.testTag(
+                                "${tagPrefix}shortcut_card_${shortcut.id.lowercase()}"
+                            )
                         )
-                        .testTag("${tagPrefix}pinned_favorite_${fav.id}")
-                )
+                    }
+                    is HomeFavorite.Pinned -> {
+                        val fav = favorite.favorite
+                        val isActive = currentLocation is BrowserLocation.Directory &&
+                            currentLocation.storage.id == fav.storageId &&
+                            currentLocation.relativePath.trim('/') == fav.relativePath.trim('/')
+                        val dropDest = remember(fav, storages, isDrawerContainer) {
+                            if (isDrawerContainer) {
+                                resolveDirectoryForPinnedFavorite(fav, storages)
+                            } else {
+                                null
+                            }
+                        }
+                        val dropTarget = remember(fav, dropDest) {
+                            dropDest?.let { FileDragDropTarget.SidebarFavoriteFolder(fav, it) }
+                        }
+                        if (isDrawerContainer && dragController != null && dropTarget != null) {
+                            DisposableEffect(dropTarget.key) {
+                                onDispose {
+                                    dragController.unregisterDropTarget(dropTarget.key)
+                                }
+                            }
+                        }
+                        val isDropHovered = isDrawerContainer &&
+                            dropTarget != null &&
+                            dragController?.hoveredTarget?.key == dropTarget.key
+                        HomeSectionCard(
+                            icon = Icons.Rounded.Folder,
+                            label = fav.label,
+                            isActive = isActive,
+                            isDragDropHovered = isDropHovered,
+                            onClick = { onPinnedFavoriteClick(fav) },
+                            modifier = Modifier
+                                .then(
+                                    if (isDrawerContainer && dragController != null && dropTarget != null) {
+                                        Modifier.onGloballyPositioned { coords ->
+                                            if (coords.isAttached) {
+                                                dragController.registerDropTarget(
+                                                    dropTarget,
+                                                    coords.boundsInRoot()
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("${tagPrefix}pinned_favorite_${fav.id}")
+                        )
+                    }
+                }
             }
 
             item(span = { GridItemSpan(favoritesColumns) }) {

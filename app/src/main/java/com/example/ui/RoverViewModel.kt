@@ -31,6 +31,7 @@ import com.example.model.FileSortField
 import com.example.model.FileViewMode
 import com.example.model.GoogleDriveSafStatus
 import com.example.model.HiddenItem
+import com.example.model.HomeFavorite
 import com.example.model.MountedRemote
 import com.example.model.PinnedFavorite
 import com.example.model.ProviderAuthType
@@ -44,6 +45,7 @@ import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
 import com.example.model.isSystemUtilityFileName
+import com.example.model.orderedHomeFavorites
 import com.example.rclone.RcloneRuntimeInfo
 import com.example.sync.RoverSyncService
 import com.example.transfer.ActiveTransferInfo
@@ -127,6 +129,7 @@ data class FileBrowserState(
     val drawerState: NavigationDrawerState = NavigationDrawerState(),
     val shortcuts: List<ShortcutType> = ShortcutType.DEFAULT_SHORTCUTS,
     val pinnedFavorites: List<PinnedFavorite> = emptyList(),
+    val favoriteOrder: List<String> = emptyList(),
     val storages: List<StorageVolumeInfo> = emptyList(),
     val googleDriveSaf: GoogleDriveSafStatus = GoogleDriveSafStatus(),
     val entries: List<BrowserEntry> = emptyList(),
@@ -164,6 +167,9 @@ data class FileBrowserState(
                 }
             }
         }
+
+    val orderedFavorites: List<HomeFavorite>
+        get() = orderedHomeFavorites(shortcuts, pinnedFavorites, favoriteOrder)
 
     val isCurrentLocationFavorited: Boolean
         get() = when (val loc = location) {
@@ -223,6 +229,13 @@ private data class BrowserOptions(
     val hiddenItems: Set<HiddenItem>
 )
 
+private data class FavoritesSnapshot(
+    val shortcuts: List<ShortcutType>,
+    val pinnedFavorites: List<PinnedFavorite>,
+    val favoriteOrder: List<String>,
+    val googleDriveSaf: GoogleDriveSafStatus
+)
+
 private data class SelectionTransferSlice(
     val selectedIds: Set<String>,
     val isBusy: Boolean,
@@ -274,9 +287,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
     private val favoritesAndSafFlow = combine(
         preferences.homeShortcuts,
         preferences.pinnedFavorites,
+        preferences.favoriteOrder,
         _googleDriveSaf
-    ) { shortcuts, pinned, saf ->
-        Triple(shortcuts, pinned, saf)
+    ) { shortcuts, pinned, order, saf ->
+        FavoritesSnapshot(shortcuts, pinned, order, saf)
     }
 
     private val browserCoreFlow = combine(
@@ -285,10 +299,9 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         repository.observeMountedRemotes(),
         _entries,
         _isLoadingEntries
-    ) { loc, favSaf, remotes, entries, loading ->
-        val (shortcuts, pinned, safStatus) = favSaf
-        val storages = fileBrowserRepository.listStorages(remotes, safStatus)
-        Triple(loc, shortcuts, pinned) to Triple(storages, safStatus, entries to loading)
+    ) { loc, favorites, remotes, entries, loading ->
+        val storages = fileBrowserRepository.listStorages(remotes, favorites.googleDriveSaf)
+        (loc to favorites) to (storages to (entries to loading))
     }
 
     private val globalSearchUiFlow = combine(
@@ -324,9 +337,12 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         globalSearchUiFlow,
         _drawerState
     ) { core, opts, transferSlice, searchTuple, drawer ->
-        val (loc, shortcuts, pinned) = core.first
-        val (storages, safStatus, entriesLoading) = core.second
+        val (loc, favorites) = core.first
+        val (storages, entriesLoading) = core.second
         val (entries, loading) = entriesLoading
+        val shortcuts = favorites.shortcuts
+        val pinned = favorites.pinnedFavorites
+        val safStatus = favorites.googleDriveSaf
         val viewMode = opts.viewMode
         val sortCfg = opts.sortConfig
         val showHidden = opts.showHidden
@@ -366,6 +382,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
             drawerState = drawer,
             shortcuts = shortcuts,
             pinnedFavorites = visibleFavorites,
+            favoriteOrder = favorites.favoriteOrder,
             storages = storages,
             googleDriveSaf = safStatus,
             entries = visibleEntries,
@@ -916,6 +933,10 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferences.setHomeShortcuts(shortcuts) }
     }
 
+    fun updateFavoriteOrder(order: List<String>) {
+        viewModelScope.launch { preferences.setFavoriteOrder(order) }
+    }
+
     fun toggleFavoriteForCurrentLocation() {
         val loc = _location.value
         viewModelScope.launch {
@@ -1006,8 +1027,7 @@ class RoverViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removePinnedFavorite(id: String) {
         viewModelScope.launch {
-            val next = uiState.value.browser.pinnedFavorites.filterNot { it.id == id }
-            preferences.setPinnedFavorites(next)
+            preferences.removePinnedFavorite(id)
         }
     }
 

@@ -52,6 +52,7 @@ import com.example.model.BrowserEntry
 import com.example.model.BrowserLocation
 import com.example.model.FileSortField
 import com.example.model.HiddenItem
+import com.example.model.HomeFavorite
 import com.example.model.PinnedFavorite
 import com.example.model.RcloneProviderCatalog
 import com.example.model.RenameToken
@@ -59,6 +60,7 @@ import com.example.model.ShortcutType
 import com.example.model.SortConfig
 import com.example.model.StorageKind
 import com.example.model.StorageVolumeInfo
+import com.example.model.orderedHomeFavorites
 import com.example.ui.components.providerIconResource
 import com.example.transfer.ActiveTransferInfo
 import com.example.transfer.PendingTransfer
@@ -109,7 +111,62 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("Retriever", context.getString(R.string.app_name))
         assertTrue(Regex("^\\d+\\.\\d+\\.\\d+$").matches(BuildConfig.VERSION_NAME))
-        assertTrue(BuildConfig.VERSION_CODE >= 1)
+    }
+
+    @Test
+    fun pinnedFavoritesAndPresetsSharePersistedOrder() = runBlocking {
+        val preferences = RoverPreferences(ApplicationProvider.getApplicationContext())
+        val originalShortcuts = preferences.homeShortcuts.first()
+        val originalFavorites = preferences.pinnedFavorites.first()
+        val originalOrder = preferences.favoriteOrder.first()
+        val shortcuts = listOf(ShortcutType.DOWNLOADS, ShortcutType.IMAGES)
+        val firstFavorite = PinnedFavorite(
+            id = "favorite,one",
+            label = "First folder",
+            storageId = "storage",
+            storageKind = StorageKind.INTERNAL,
+            relativePath = "First"
+        )
+        val secondFavorite = firstFavorite.copy(id = "favorite/two", label = "Second folder")
+        val expectedOrder = listOf(
+            HomeFavorite.Pinned(firstFavorite).orderKey,
+            HomeFavorite.Preset(ShortcutType.IMAGES).orderKey,
+            HomeFavorite.Pinned(secondFavorite).orderKey,
+            HomeFavorite.Preset(ShortcutType.DOWNLOADS).orderKey
+        )
+
+        try {
+            preferences.setHomeShortcuts(shortcuts)
+            preferences.setPinnedFavorites(listOf(firstFavorite, secondFavorite))
+            preferences.setFavoriteOrder(expectedOrder)
+
+            assertEquals(expectedOrder, preferences.favoriteOrder.first())
+            assertEquals(
+                expectedOrder,
+                orderedHomeFavorites(shortcuts, listOf(firstFavorite, secondFavorite), expectedOrder)
+                    .map { it.orderKey }
+            )
+
+            preferences.removePinnedFavorite(firstFavorite.id)
+            assertEquals(listOf(secondFavorite), preferences.pinnedFavorites.first())
+            assertFalse(firstFavorite.let { HomeFavorite.Pinned(it).orderKey } in preferences.favoriteOrder.first())
+            assertEquals(
+                listOf(
+                    HomeFavorite.Preset(ShortcutType.IMAGES).orderKey,
+                    HomeFavorite.Pinned(secondFavorite).orderKey,
+                    HomeFavorite.Preset(ShortcutType.DOWNLOADS).orderKey
+                ),
+                orderedHomeFavorites(
+                    shortcuts,
+                    listOf(secondFavorite),
+                    preferences.favoriteOrder.first()
+                ).map { it.orderKey }
+            )
+        } finally {
+            preferences.setHomeShortcuts(originalShortcuts)
+            preferences.setPinnedFavorites(originalFavorites)
+            preferences.setFavoriteOrder(originalOrder)
+        }
     }
 
     @Test

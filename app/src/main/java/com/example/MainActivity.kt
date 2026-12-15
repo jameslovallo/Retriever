@@ -207,6 +207,7 @@ class MainActivity : ComponentActivity() {
                             onToggleSortDirection = viewModel::toggleSortDirection,
                             onToggleShowHidden = viewModel::setShowHidden,
                             onUpdateShortcuts = viewModel::updateShortcuts,
+                            onUpdateFavoriteOrder = viewModel::updateFavoriteOrder,
                             onRemovePinnedFavorite = viewModel::removePinnedFavorite,
                             onToggleEntryFavorite = viewModel::toggleFavoriteForEntry,
                             onToggleEntriesHidden = viewModel::toggleHiddenForEntries,

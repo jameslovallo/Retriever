@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.FileSortField
 import com.example.model.FileViewMode
+import com.example.model.HomeFavorite
 import com.example.model.HiddenItem
 import com.example.model.PinnedFavorite
 import com.example.model.ShortcutType
@@ -23,6 +24,7 @@ class RoverPreferences(private val context: Context) {
 
     private val keyShortcuts = stringPreferencesKey("home_shortcuts_csv")
     private val keyPinnedFavorites = stringPreferencesKey("pinned_favorites_json")
+    private val keyFavoriteOrder = stringPreferencesKey("home_favorite_order_json")
     private val keyViewMode = stringPreferencesKey("browser_view_mode")
     private val keySortField = stringPreferencesKey("browser_sort_field")
     private val keySortAscending = booleanPreferencesKey("browser_sort_ascending")
@@ -44,6 +46,10 @@ class RoverPreferences(private val context: Context) {
 
     val pinnedFavorites: Flow<List<PinnedFavorite>> = context.roverDataStore.data.map { prefs ->
         decodePinnedFavorites(prefs[keyPinnedFavorites].orEmpty())
+    }
+
+    val favoriteOrder: Flow<List<String>> = context.roverDataStore.data.map { prefs ->
+        decodeFavoriteOrder(prefs[keyFavoriteOrder].orEmpty())
     }
 
     val hiddenItems: Flow<Set<HiddenItem>> = context.roverDataStore.data.map { prefs ->
@@ -69,14 +75,76 @@ class RoverPreferences(private val context: Context) {
     suspend fun setHomeShortcuts(shortcuts: List<ShortcutType>) {
         val clean = shortcuts.distinct()
         context.roverDataStore.edit { prefs ->
+            val currentShortcuts = decodeShortcuts(prefs[keyShortcuts])
+            val favorites = decodePinnedFavorites(prefs[keyPinnedFavorites].orEmpty())
+            val currentOrder = completeFavoriteOrder(
+                decodeFavoriteOrder(prefs[keyFavoriteOrder].orEmpty()),
+                currentShortcuts,
+                favorites
+            )
+            val validKeys = (clean.map { HomeFavorite.Preset(it).orderKey } +
+                favorites.map { HomeFavorite.Pinned(it).orderKey }).toSet()
             prefs[keyShortcuts] = clean.joinToString(",") { it.id }
+            prefs[keyFavoriteOrder] = encodeFavoriteOrder(
+                currentOrder.filter { it in validKeys } +
+                    clean.map { HomeFavorite.Preset(it).orderKey }.filterNot { it in currentOrder }
+            )
         }
     }
 
     suspend fun setPinnedFavorites(favorites: List<PinnedFavorite>) {
         val clean = favorites.distinctBy { it.id }
         context.roverDataStore.edit { prefs ->
+            val shortcuts = decodeShortcuts(prefs[keyShortcuts])
+            val currentFavorites = decodePinnedFavorites(prefs[keyPinnedFavorites].orEmpty())
+            val currentOrder = completeFavoriteOrder(
+                decodeFavoriteOrder(prefs[keyFavoriteOrder].orEmpty()),
+                shortcuts,
+                currentFavorites
+            )
+            val validKeys = (shortcuts.map { HomeFavorite.Preset(it).orderKey } +
+                clean.map { HomeFavorite.Pinned(it).orderKey }).toSet()
             prefs[keyPinnedFavorites] = encodePinnedFavorites(clean)
+            prefs[keyFavoriteOrder] = encodeFavoriteOrder(
+                currentOrder.filter { it in validKeys } +
+                    clean.map { HomeFavorite.Pinned(it).orderKey }.filterNot { it in currentOrder }
+            )
+        }
+    }
+
+    suspend fun removePinnedFavorite(id: String) {
+        context.roverDataStore.edit { prefs ->
+            val shortcuts = decodeShortcuts(prefs[keyShortcuts])
+            val favorites = decodePinnedFavorites(prefs[keyPinnedFavorites].orEmpty())
+            val currentOrder = completeFavoriteOrder(
+                decodeFavoriteOrder(prefs[keyFavoriteOrder].orEmpty()),
+                shortcuts,
+                favorites
+            )
+            val favoriteKey = favorites.firstOrNull { it.id == id }
+                ?.let { HomeFavorite.Pinned(it).orderKey }
+            prefs[keyPinnedFavorites] = encodePinnedFavorites(favorites.filterNot { it.id == id })
+            prefs[keyFavoriteOrder] = encodeFavoriteOrder(
+                if (favoriteKey == null) currentOrder else currentOrder.filterNot { it == favoriteKey }
+            )
+        }
+    }
+
+    suspend fun setFavoriteOrder(order: List<String>) {
+        context.roverDataStore.edit { prefs ->
+            val shortcuts = decodeShortcuts(prefs[keyShortcuts])
+            val favorites = decodePinnedFavorites(prefs[keyPinnedFavorites].orEmpty())
+            val validKeys = (shortcuts.map { HomeFavorite.Preset(it).orderKey } +
+                favorites.map { HomeFavorite.Pinned(it).orderKey }).toSet()
+            val existingOrder = completeFavoriteOrder(
+                decodeFavoriteOrder(prefs[keyFavoriteOrder].orEmpty()),
+                shortcuts,
+                favorites
+            )
+            val requested = order.distinct().filter { it in validKeys }
+            prefs[keyFavoriteOrder] = encodeFavoriteOrder(
+                requested + existingOrder.filterNot { it in requested }
+            )
         }
     }
 
@@ -109,6 +177,13 @@ class RoverPreferences(private val context: Context) {
         var added = false
         context.roverDataStore.edit { prefs ->
             val current = decodePinnedFavorites(prefs[keyPinnedFavorites].orEmpty())
+            val shortcuts = decodeShortcuts(prefs[keyShortcuts])
+            val currentOrder = completeFavoriteOrder(
+                decodeFavoriteOrder(prefs[keyFavoriteOrder].orEmpty()),
+                shortcuts,
+                current
+            )
+            val favoriteKey = HomeFavorite.Pinned(favorite).orderKey
             val updated = if (current.any { it.id == favorite.id }) {
                 added = false
                 current.filterNot { it.id == favorite.id }
@@ -117,6 +192,9 @@ class RoverPreferences(private val context: Context) {
                 current + favorite
             }
             prefs[keyPinnedFavorites] = encodePinnedFavorites(updated)
+            prefs[keyFavoriteOrder] = encodeFavoriteOrder(
+                if (added) currentOrder + favoriteKey else currentOrder.filterNot { it == favoriteKey }
+            )
         }
         return added
     }
@@ -155,6 +233,38 @@ class RoverPreferences(private val context: Context) {
             arr.put(obj)
         }
         return arr.toString()
+    }
+
+    private fun decodeShortcuts(raw: String?): List<ShortcutType> = when {
+        raw == null -> ShortcutType.DEFAULT_SHORTCUTS
+        raw.isBlank() -> emptyList()
+        else -> raw.split(',').mapNotNull { ShortcutType.fromId(it.trim()) }.distinct()
+    }
+
+    private fun completeFavoriteOrder(
+        storedOrder: List<String>,
+        shortcuts: List<ShortcutType>,
+        favorites: List<PinnedFavorite>
+    ): List<String> {
+        val defaultOrder = (shortcuts.map { HomeFavorite.Preset(it).orderKey } +
+            favorites.map { HomeFavorite.Pinned(it).orderKey })
+        val validKeys = defaultOrder.toSet()
+        val retained = storedOrder.distinct().filter { it in validKeys }
+        return retained + defaultOrder.filterNot { it in retained }
+    }
+
+    private fun encodeFavoriteOrder(order: List<String>): String = JSONArray(order.distinct()).toString()
+
+    private fun decodeFavoriteOrder(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    array.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }.distinct()
+        }.getOrDefault(emptyList())
     }
 
     private fun decodePinnedFavorites(raw: String): List<PinnedFavorite> {
