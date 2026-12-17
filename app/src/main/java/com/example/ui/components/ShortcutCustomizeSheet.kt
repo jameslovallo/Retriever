@@ -222,11 +222,6 @@ fun ShortcutCustomizeSheet(
                         canMoveDown = orderedKeys.indexOf(favorite.orderKey) < orderedKeys.lastIndex,
                         isDragging = draggedKey == favorite.orderKey,
                         dragOffsetPx = if (draggedKey == favorite.orderKey) dragOffsetPx else 0f,
-                        onToggleShortcut = { enabled ->
-                            (favorite as? HomeFavorite.Preset)?.let { preset ->
-                                updateShortcut(preset.shortcut, enabled)
-                            }
-                        },
                         onMoveUp = { moveFavorite(favorite.orderKey, -1) },
                         onMoveDown = { moveFavorite(favorite.orderKey, 1) },
                         onDragStart = { startDrag(favorite.orderKey) },
@@ -234,7 +229,10 @@ fun ShortcutCustomizeSheet(
                         onDragEnd = { finishDrag(cancel = false) },
                         onDragCancel = { finishDrag(cancel = true) },
                         onRemove = {
-                            if (favorite is HomeFavorite.Pinned) removePinnedFavorite(favorite)
+                            when (favorite) {
+                                is HomeFavorite.Preset -> updateShortcut(favorite.shortcut, false)
+                                is HomeFavorite.Pinned -> removePinnedFavorite(favorite)
+                            }
                         }
                     )
                 }
@@ -261,7 +259,6 @@ private fun ActiveFavoriteRow(
     canMoveDown: Boolean,
     isDragging: Boolean,
     dragOffsetPx: Float,
-    onToggleShortcut: (Boolean) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onDragStart: () -> Unit,
@@ -270,63 +267,54 @@ private fun ActiveFavoriteRow(
     onDragCancel: () -> Unit,
     onRemove: () -> Unit
 ) {
-    when (favorite) {
-        is HomeFavorite.Preset -> FavoriteRow(
-            icon = shortcutIcon(favorite.shortcut),
-            iconTint = shortcutContentColor(favorite.shortcut),
-            label = favorite.shortcut.label,
-            checked = true,
-            onCheckedChange = onToggleShortcut,
-            onClick = { onToggleShortcut(false) },
-            modifier = Modifier
-                .testTag("customize_shortcut_${favorite.shortcut.id.lowercase()}")
-                .dragVisual(isDragging, dragOffsetPx),
-            trailing = {
-                if (canReorder) {
-                    FavoriteReorderControls(
-                        favoriteKey = favorite.orderKey,
-                        supportsTouch = supportsTouch,
-                        canMoveUp = canMoveUp,
-                        canMoveDown = canMoveDown,
-                        onMoveUp = onMoveUp,
-                        onMoveDown = onMoveDown,
-                        onDragStart = onDragStart,
-                        onDrag = onDrag,
-                        onDragEnd = onDragEnd,
-                        onDragCancel = onDragCancel
-                    )
-                }
-            }
-        )
-
-        is HomeFavorite.Pinned -> FavoriteRow(
-            icon = Icons.Rounded.Folder,
-            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-            label = favorite.favorite.label,
-            modifier = Modifier
-                .testTag("customize_pinned_favorite_${favorite.favorite.id}")
-                .dragVisual(isDragging, dragOffsetPx),
-            trailing = {
-                if (canReorder) {
-                    FavoriteReorderControls(
-                        favoriteKey = favorite.orderKey,
-                        supportsTouch = supportsTouch,
-                        canMoveUp = canMoveUp,
-                        canMoveDown = canMoveDown,
-                        onMoveUp = onMoveUp,
-                        onMoveDown = onMoveDown,
-                        onDragStart = onDragStart,
-                        onDrag = onDrag,
-                        onDragEnd = onDragEnd,
-                        onDragCancel = onDragCancel
-                    )
-                }
-                IconButton(onClick = onRemove) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Remove favorite")
-                }
-            }
-        )
+    val icon = when (favorite) {
+        is HomeFavorite.Preset -> shortcutIcon(favorite.shortcut)
+        is HomeFavorite.Pinned -> Icons.Rounded.Folder
     }
+    val iconTint = when (favorite) {
+        is HomeFavorite.Preset -> shortcutContentColor(favorite.shortcut)
+        is HomeFavorite.Pinned -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = when (favorite) {
+        is HomeFavorite.Preset -> favorite.shortcut.label
+        is HomeFavorite.Pinned -> favorite.favorite.label
+    }
+    val testTag = when (favorite) {
+        is HomeFavorite.Preset -> "customize_shortcut_${favorite.shortcut.id.lowercase()}"
+        is HomeFavorite.Pinned -> "customize_pinned_favorite_${favorite.favorite.id}"
+    }
+
+    FavoriteRow(
+        icon = icon,
+        iconTint = iconTint,
+        label = label,
+        modifier = Modifier
+            .testTag(testTag)
+            .dragVisual(isDragging, dragOffsetPx),
+        leading = {
+            if (canReorder) {
+                FavoriteReorderControls(
+                    favoriteKey = favorite.orderKey,
+                    supportsTouch = supportsTouch,
+                    canMoveUp = canMoveUp,
+                    canMoveDown = canMoveDown,
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown,
+                    onDragStart = onDragStart,
+                    onDrag = onDrag,
+                    onDragEnd = onDragEnd,
+                    onDragCancel = onDragCancel
+                )
+            } else {
+                Spacer(Modifier.width(48.dp))
+            }
+        },
+        trailing = {
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Rounded.Close, contentDescription = "Remove favorite")
+            }
+        }
+    )
 }
 
 @Composable
@@ -338,10 +326,14 @@ private fun InactiveShortcutRow(
         icon = shortcutIcon(shortcut),
         iconTint = shortcutContentColor(shortcut),
         label = shortcut.label,
-        checked = false,
-        onCheckedChange = { onEnable() },
         onClick = onEnable,
-        modifier = Modifier.testTag("customize_shortcut_${shortcut.id.lowercase()}")
+        modifier = Modifier.testTag("customize_shortcut_${shortcut.id.lowercase()}"),
+        leading = {
+            Checkbox(
+                checked = false,
+                onCheckedChange = { onEnable() }
+            )
+        }
     )
 }
 
@@ -351,8 +343,7 @@ private fun FavoriteRow(
     iconTint: Color,
     label: String,
     modifier: Modifier = Modifier,
-    checked: Boolean? = null,
-    onCheckedChange: ((Boolean) -> Unit)? = null,
+    leading: @Composable () -> Unit,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {}
 ) {
@@ -368,14 +359,7 @@ private fun FavoriteRow(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (checked != null) {
-                Checkbox(
-                    checked = checked,
-                    onCheckedChange = { onCheckedChange?.invoke(it) }
-                )
-            } else {
-                Spacer(Modifier.width(48.dp))
-            }
+            leading()
             val clickAction = onClick
             Row(
                 modifier = Modifier
