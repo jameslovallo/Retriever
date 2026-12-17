@@ -3066,21 +3066,13 @@ class ExampleRobolectricTest {
 
                 composeRule.onNodeWithText(doc.name).performTouchInput { longClick() }
                 composeRule.waitUntil(timeoutMillis = 2_000) {
-                    composeRule.onAllNodesWithTag("toolbar_copy_button").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithTag("toolbar_share_button").fetchSemanticsNodes().isNotEmpty()
                 }
-                val copyBounds = composeRule.onNodeWithTag("toolbar_copy_button").getBoundsInRoot()
-                val moveBounds = composeRule.onNodeWithTag("toolbar_move_button").getBoundsInRoot()
+                composeRule.onNodeWithTag("toolbar_copy_button").assertDoesNotExist()
+                composeRule.onNodeWithTag("toolbar_move_button").assertDoesNotExist()
                 val shareBounds = composeRule.onNodeWithTag("toolbar_share_button").getBoundsInRoot()
                 val moreBounds = composeRule.onNodeWithTag("selection_fab").getBoundsInRoot()
-                assertTrue(copyBounds.right <= moveBounds.left)
-                assertTrue(moveBounds.right <= shareBounds.left)
                 assertTrue(shareBounds.right <= moreBounds.left)
-
-                composeRule.onNodeWithTag("toolbar_copy_button").performClick()
-                composeRule.waitUntil(timeoutMillis = 2_000) {
-                    composeRule.onAllNodesWithText("Copy here").fetchSemanticsNodes().isNotEmpty()
-                }
-                composeRule.onNodeWithText("Copy here").assertIsDisplayed()
             }
         } finally {
             workspace.deleteRecursively()

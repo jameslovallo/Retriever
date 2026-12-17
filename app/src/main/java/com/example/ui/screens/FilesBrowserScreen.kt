@@ -69,12 +69,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -772,42 +770,6 @@ fun FilesBrowserScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                FilledTonalIconButton(
-                                    onClick = { transferTargets = selected to false },
-                                    enabled = !isZipSharing && selected.isNotEmpty(),
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        contentColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .testTag("toolbar_copy_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy selected",
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                FilledTonalIconButton(
-                                    onClick = { transferTargets = selected to true },
-                                    enabled = !isZipSharing && selected.isNotEmpty(),
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        contentColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .testTag("toolbar_move_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
-                                        contentDescription = "Move selected",
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
                                 if (isZipSharing) {
                                     val progress = state.zipAndShareProgress
                                     val fraction = if (progress.total > 0) {
