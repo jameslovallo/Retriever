@@ -233,7 +233,9 @@ fun ShortcutCustomizeSheet(
                         onDrag = { deltaY -> dragBy(favorite.orderKey, deltaY) },
                         onDragEnd = { finishDrag(cancel = false) },
                         onDragCancel = { finishDrag(cancel = true) },
-                        onRemove = { removePinnedFavorite(favorite) }
+                        onRemove = {
+                            if (favorite is HomeFavorite.Pinned) removePinnedFavorite(favorite)
+                        }
                     )
                 }
             }
