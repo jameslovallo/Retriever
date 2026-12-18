@@ -114,7 +114,7 @@ fun ModalActionButton(
         )
         Surface(
             shape = effectiveShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = buttonModifier.clip(effectiveShape)
         ) {
@@ -124,7 +124,7 @@ fun ModalActionButton(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(animatedFraction)
-                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
                     )
                 }
                 Row(
@@ -143,7 +143,7 @@ fun ModalActionButton(
                             modifier = indicatorModifier,
                             strokeWidth = 2.5.dp,
                             color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            trackColor = MaterialTheme.colorScheme.outlineVariant
                         )
                     } else {
                         CircularProgressIndicator(
@@ -188,6 +188,21 @@ fun ModalActionButton(
                 contentDescription = contentDescription
             )
         }
+    } else if (prominent) {
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            interactionSource = interactionSource,
+            modifier = buttonModifier,
+            shape = effectiveShape,
+            contentPadding = PaddingValues(horizontal = horizontalPadding)
+        ) {
+            ModalActionButtonContent(
+                icon = icon,
+                label = label,
+                contentDescription = contentDescription
+            )
+        }
     } else {
         FilledTonalButton(
             onClick = onClick,
@@ -195,19 +210,7 @@ fun ModalActionButton(
             interactionSource = interactionSource,
             modifier = buttonModifier,
             shape = effectiveShape,
-            contentPadding = PaddingValues(horizontal = horizontalPadding),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = if (prominent) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                },
-                contentColor = if (prominent) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                }
-            )
+            contentPadding = PaddingValues(horizontal = horizontalPadding)
         ) {
             ModalActionButtonContent(
                 icon = icon,

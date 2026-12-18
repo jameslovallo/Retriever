@@ -339,7 +339,7 @@ fun RoverHomeScreen(
                     modifier = Modifier.navigationBarsPadding()
                 )
             },
-            containerColor = MaterialTheme.colorScheme.background
+            containerColor = MaterialTheme.colorScheme.surface
         ) { innerPadding ->
             FilesBrowserScreen(
                 state = uiState.browser,
@@ -817,16 +817,25 @@ private fun GoogleDriveSafSheet(
                 ) {
                     Text("Browse")
                 }
-            }
-
-            Button(
-                onClick = onLinkFolder,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text(if (isLinked) "Change folder" else "Link Drive folder")
+                FilledTonalButton(
+                    onClick = onLinkFolder,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Change folder")
+                }
+            } else {
+                Button(
+                    onClick = onLinkFolder,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Link Drive folder")
+                }
             }
 
             OutlinedButton(

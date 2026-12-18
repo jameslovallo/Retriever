@@ -23,8 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.LocalTextSelectionColors
-import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
@@ -46,7 +44,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,14 +113,6 @@ fun SelectionActionsSheet(
     var isEditingTitle by remember(selectionKey) { mutableStateOf(false) }
     var editedTitle by remember(single?.id) { mutableStateOf(TextFieldValue(single?.name.orEmpty())) }
     val titleFocusRequester = remember { FocusRequester() }
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val titleSelectionColors = remember(primaryColor) {
-        TextSelectionColors(
-            handleColor = primaryColor,
-            backgroundColor = primaryColor.copy(alpha = 0.4f)
-        )
-    }
-
     LaunchedEffect(isEditingTitle) {
         if (isEditingTitle) {
             single?.let { entry ->
@@ -193,25 +182,21 @@ fun SelectionActionsSheet(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (isEditingTitle) {
-                            CompositionLocalProvider(
-                                LocalTextSelectionColors provides titleSelectionColors
-                            ) {
-                                BasicTextField(
-                                    value = editedTitle,
-                                    onValueChange = { editedTitle = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.titleMedium.copy(
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                    keyboardActions = KeyboardActions(onDone = { saveTitle() }),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(titleFocusRequester)
-                                        .testTag("action_title_input")
-                                )
-                            }
+                            BasicTextField(
+                                value = editedTitle,
+                                onValueChange = { editedTitle = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { saveTitle() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(titleFocusRequester)
+                                    .testTag("action_title_input")
+                            )
                         } else {
                             Text(
                                 text = single.name,

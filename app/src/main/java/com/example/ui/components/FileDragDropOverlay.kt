@@ -406,7 +406,6 @@ fun DragCancelDropZone(
         contentColor = contentColor,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(if (isHovered) 2.dp else 1.dp, borderColor),
-        tonalElevation = if (isHovered) 4.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -506,7 +505,6 @@ fun DraggedGhostsOverlay(
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                tonalElevation = if (stackIdx == 0) 8.dp else 3.dp,
                 shadowElevation = if (stackIdx == 0) 10.dp else 4.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(
@@ -626,7 +624,7 @@ fun DraggedGhostsOverlay(
                                 .padding(top = 3.dp)
                                 .height(2.dp)
                                 .background(
-                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.2f),
+                                    MaterialTheme.colorScheme.surfaceContainerHighest,
                                     CircleShape
                                 )
                         ) {

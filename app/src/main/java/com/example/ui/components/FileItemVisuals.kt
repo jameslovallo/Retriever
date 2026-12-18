@@ -135,7 +135,7 @@ fun FileThumbnailBox(
     val loaded = thumb
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
-        isActiveOrHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+        isActiveOrHovered -> MaterialTheme.colorScheme.primary
         else -> null
     }
     val sizedModifier = if (size != null) {
@@ -193,7 +193,8 @@ fun FileThumbnailBox(
                 )
                 if (entry.mimeType.startsWith("video/")) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.56f),
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                         shape = CircleShape,
                         modifier = Modifier.size((effectiveSize * 0.36f).coerceIn(18.dp, 36.dp))
                     ) {
@@ -201,7 +202,6 @@ fun FileThumbnailBox(
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = Color.White,
                                 modifier = Modifier.padding(2.dp)
                             )
                         }

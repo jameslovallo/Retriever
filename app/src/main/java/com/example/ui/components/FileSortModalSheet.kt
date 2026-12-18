@@ -93,7 +93,7 @@ fun FileSortModalSheet(
                     text = stringResource(R.string.view_options_view_section),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.testTag("view_section_header")
                 )
                 Row(
@@ -134,8 +134,6 @@ fun FileSortModalSheet(
                         onCheckedChange = onToggleShowHidden,
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         ),
@@ -156,7 +154,7 @@ fun FileSortModalSheet(
                     text = stringResource(R.string.view_options_sort_section),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.testTag("sort_section_header")
                 )
                 Row(
@@ -201,10 +199,6 @@ fun FileSortModalSheet(
                     FilledTonalIconButton(
                         onClick = onToggleSortDirection,
                         shape = CircleShape,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("sort_direction_toggle")

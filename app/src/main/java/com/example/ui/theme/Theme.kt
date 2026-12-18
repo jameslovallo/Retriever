@@ -63,7 +63,14 @@ private val ExpressiveBlueDarkColorScheme = darkColorScheme(
     surfaceContainerLow = BlueSurfaceContainerLowDark,
     surfaceContainer = BlueSurfaceContainerDark,
     surfaceContainerHigh = BlueSurfaceContainerHighDark,
-    surfaceContainerHighest = BlueSurfaceContainerHighestDark
+    surfaceContainerHighest = BlueSurfaceContainerHighestDark,
+    surfaceBright = BlueSurfaceBrightDark,
+    surfaceDim = BlueSurfaceDimDark,
+    inverseSurface = BlueInverseSurfaceDark,
+    inverseOnSurface = BlueInverseOnSurfaceDark,
+    inversePrimary = BlueInversePrimaryDark,
+    surfaceTint = BluePrimaryDark,
+    scrim = BlueScrim
 )
 
 private val ExpressiveBlueLightColorScheme = lightColorScheme(
@@ -95,7 +102,14 @@ private val ExpressiveBlueLightColorScheme = lightColorScheme(
     surfaceContainerLow = BlueSurfaceContainerLowLight,
     surfaceContainer = BlueSurfaceContainerLight,
     surfaceContainerHigh = BlueSurfaceContainerHighLight,
-    surfaceContainerHighest = BlueSurfaceContainerHighestLight
+    surfaceContainerHighest = BlueSurfaceContainerHighestLight,
+    surfaceBright = BlueSurfaceBrightLight,
+    surfaceDim = BlueSurfaceDimLight,
+    inverseSurface = BlueInverseSurfaceLight,
+    inverseOnSurface = BlueInverseOnSurfaceLight,
+    inversePrimary = BlueInversePrimaryLight,
+    surfaceTint = BluePrimaryLight,
+    scrim = BlueScrim
 )
 
 val RoverExpressiveShapes = Shapes(

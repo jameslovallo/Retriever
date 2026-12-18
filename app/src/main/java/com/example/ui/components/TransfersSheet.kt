@@ -98,7 +98,7 @@ fun HeaderTransferProgressButton(
     )
 
     val fillColor = MaterialTheme.colorScheme.primaryContainer
-    val trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val arcColor = MaterialTheme.colorScheme.primary
     val countColor = MaterialTheme.colorScheme.onPrimaryContainer
     val scallopPath = remember { Path() }
@@ -353,7 +353,6 @@ private fun TransferCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("transfer_card_${transfer.id}")

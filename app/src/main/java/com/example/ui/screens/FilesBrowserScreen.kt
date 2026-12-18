@@ -91,7 +91,6 @@ import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -669,7 +668,7 @@ fun FilesBrowserScreen(
                 contentWindowInsets = WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Top + WindowInsetsSides.Horizontal
                 ),
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = MaterialTheme.colorScheme.surface,
                 floatingActionButtonPosition = FabPosition.Center,
                 topBar = {
                     val headerMeasureModifier = Modifier.onGloballyPositioned { coords ->
@@ -757,11 +756,10 @@ fun FilesBrowserScreen(
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            tonalElevation = 4.dp,
                             shadowElevation = 6.dp,
                             border = BorderStroke(
                                 1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier.navigationBarsPadding()
                         ) {
@@ -812,10 +810,6 @@ fun FilesBrowserScreen(
                                             }
                                         },
                                         enabled = selected.isNotEmpty(),
-                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                        ),
                                         modifier = Modifier
                                             .size(44.dp)
                                             .testTag("toolbar_share_button")
@@ -1004,7 +998,7 @@ fun FilesBrowserScreen(
             if (drawerState.isDrawerPinnedNextToFiles) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     PermanentDrawerSheet(
-                        drawerContainerColor = MaterialTheme.colorScheme.surface,
+                        drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         windowInsets = WindowInsets(0, 0, 0, 0),
                         modifier = Modifier
                             .width(296.dp)
@@ -1044,7 +1038,7 @@ fun FilesBrowserScreen(
                             onOpenSortSheet = { showSortSheet = true }
                         )
                     }
-                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     browserScaffold(
                         Modifier
                             .weight(1f)
@@ -1089,7 +1083,7 @@ fun FilesBrowserScreen(
                             }
                         }
                         ModalDrawerSheet(
-                            drawerContainerColor = MaterialTheme.colorScheme.surface,
+                            drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             windowInsets = WindowInsets(0, 0, 0, 0),
                             modifier = Modifier
                                 .width(304.dp)
@@ -1444,9 +1438,7 @@ private fun HeaderSearchPillBar(
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
@@ -1655,7 +1647,7 @@ private fun HeaderSearchPillBar(
                                 .padding(horizontal = 2.dp)
                                 .width(1.dp)
                                 .height(20.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                .background(MaterialTheme.colorScheme.outlineVariant)
                         )
                         IconButton(
                             onClick = onClearSelection,
@@ -1690,7 +1682,7 @@ private fun HeaderSearchPillBar(
                                     .padding(horizontal = 2.dp)
                                     .width(1.dp)
                                     .height(20.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                    .background(MaterialTheme.colorScheme.outlineVariant)
                             )
                         }
                         IconButton(
@@ -1735,7 +1727,7 @@ private fun HeaderSearchPillBar(
                                     .padding(horizontal = 2.dp)
                                     .width(1.dp)
                                     .height(20.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                    .background(MaterialTheme.colorScheme.outlineVariant)
                             )
                             IconButton(
                                 onClick = onOpenSortSheet,
@@ -2099,8 +2091,8 @@ private fun HomeSectionCard(
     val shape = RoundedCornerShape(20.dp)
     val cardContainerColor by animateColorAsState(
         targetValue = when {
-            isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            isActive -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer
+            isActive -> MaterialTheme.colorScheme.secondaryContainer
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
         animationSpec = RoverExpressiveMotion.effectsSpring(),
@@ -2172,10 +2164,9 @@ private fun HomeSectionCard(
             }
             val clampedFraction = usageFraction?.coerceIn(0f, 1f)
             val meterColor = when {
-                clampedFraction != null && clampedFraction >= 0.9f ->
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.62f)
-                isActive || isDragDropHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.40f)
+                clampedFraction != null && clampedFraction >= 0.9f -> MaterialTheme.colorScheme.error
+                isActive || isDragDropHovered -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
             Column(
                 modifier = Modifier.weight(1f),
@@ -2219,7 +2210,7 @@ private fun HomeSectionCard(
                             .fillMaxWidth()
                             .height(3.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                             .semantics {
                                 progressBarRangeInfo = ProgressBarRangeInfo(clampedFraction, 0f..1f)
                                 if (usageDescription != null) {
@@ -2270,16 +2261,12 @@ private fun SectionHeaderRow(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag(titleTag)
         )
         FilledTonalIconButton(
             onClick = onActionClick,
             shape = CircleShape,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ),
             modifier = Modifier.testTag(actionTag)
         ) {
             Icon(
@@ -2373,7 +2360,7 @@ private fun SidebarBreadcrumbTreeView(
     onNodeLongPress: (BreadcrumbTreeNode) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    val activeContainer = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    val activeContainer = MaterialTheme.colorScheme.secondaryContainer
 
     Column(
         modifier = Modifier
@@ -2413,7 +2400,7 @@ private fun SidebarBreadcrumbTreeView(
 
             Surface(
                 color = when {
-                    isDropHovered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    isDropHovered -> MaterialTheme.colorScheme.primaryContainer
                     isLast -> activeContainer
                     else -> Color.Transparent
                 },
@@ -2705,8 +2692,8 @@ private fun EntryListRow(
     val hoverShape = RoundedCornerShape(16.dp)
     val selectedBg by animateColorAsState(
         targetValue = when {
-            isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            isDragDropHovered -> MaterialTheme.colorScheme.primaryContainer
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer
             else -> Color.Transparent
         },
         animationSpec = RoverExpressiveMotion.effectsSpring(),
@@ -2772,7 +2759,7 @@ private fun EntryListRow(
                     .padding(top = 6.dp)
                     .height(3.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.20f))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Box(
                     modifier = Modifier
@@ -2816,7 +2803,7 @@ private fun EntryGridTile(
             if (isDragDropHovered) {
                 Modifier
                     .background(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         shape = hoverShape
                     )
                     .border(2.dp, MaterialTheme.colorScheme.primary, hoverShape)
@@ -2873,7 +2860,7 @@ private fun EntryGridTile(
                     .fillMaxWidth(0.7f)
                     .height(3.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.20f))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Box(
                     modifier = Modifier

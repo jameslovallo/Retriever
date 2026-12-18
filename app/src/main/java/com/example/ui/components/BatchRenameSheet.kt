@@ -139,7 +139,7 @@ fun BatchRenameSheet(
 
                 Surface(
                     color = if (isHoveringDropZone) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },

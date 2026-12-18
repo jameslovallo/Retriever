@@ -73,7 +73,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -101,7 +100,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -237,7 +235,17 @@ fun FileViewerDialog(
         }
     }
 
-    val containerBg = if (isDarkTheater) Color(0xFF0E1014) else MaterialTheme.colorScheme.background
+    val theaterContainer = if (systemInDarkTheme) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.inverseSurface
+    }
+    val theaterContent = if (systemInDarkTheme) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.inverseOnSurface
+    }
+    val containerBg = if (isDarkTheater) theaterContainer else MaterialTheme.colorScheme.surface
     val countText = if (state.items.size > 1) {
         "${state.currentIndex + 1} / ${state.items.size}"
     } else {
@@ -326,7 +334,7 @@ fun FileViewerDialog(
                     isResolving -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(
-                                color = if (isDarkTheater) Color.White else MaterialTheme.colorScheme.primary
+                                color = if (isDarkTheater) theaterContent else MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -576,8 +584,7 @@ private fun ViewerBottomBar(
 ) {
     Surface(
         shape = RectangleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("viewer_bottom_bar")
@@ -585,7 +592,7 @@ private fun ViewerBottomBar(
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                color = MaterialTheme.colorScheme.outlineVariant
             )
             Column(
                 modifier = Modifier
@@ -633,10 +640,6 @@ private fun ViewerBottomBar(
                 FilledTonalIconButton(
                     onClick = onClose,
                     shape = CircleShape,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
                     modifier = Modifier
                         .size(44.dp)
                         .testTag("viewer_close_button")
@@ -661,10 +664,6 @@ private fun ViewerBottomBar(
                                 topEnd = 8.dp,
                                 bottomEnd = 8.dp
                             ),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            ),
                             modifier = Modifier
                                 .size(width = 44.dp, height = 44.dp)
                                 .testTag("viewer_prev_button")
@@ -682,10 +681,6 @@ private fun ViewerBottomBar(
                                 bottomStart = 8.dp,
                                 topEnd = 22.dp,
                                 bottomEnd = 22.dp
-                            ),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                contentColor = MaterialTheme.colorScheme.onSurface
                             ),
                             modifier = Modifier
                                 .size(width = 44.dp, height = 44.dp)
@@ -706,10 +701,6 @@ private fun ViewerBottomBar(
                         onClick = onSetWallpaper,
                         enabled = wallpaperEnabled,
                         shape = CircleShape,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
                         modifier = Modifier
                             .size(44.dp)
                             .testTag("viewer_wallpaper_button")
@@ -763,11 +754,16 @@ private fun ViewerImageSurface(
     var scale by remember(source.entry.id) { mutableFloatStateOf(1f) }
     var offsetX by remember(source.entry.id) { mutableFloatStateOf(0f) }
     var offsetY by remember(source.entry.id) { mutableFloatStateOf(0f) }
+    val canvasColor = if (isSystemInDarkTheme()) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.inverseSurface
+    }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0E1014))
+            .background(canvasColor)
             .testTag("viewer_image_surface"),
         contentAlignment = Alignment.Center
     ) {
@@ -981,16 +977,26 @@ private fun ViewerMediaSurface(
     }
 
     if (isVideo) {
+        val canvasColor = if (isSystemInDarkTheme()) {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        } else {
+            MaterialTheme.colorScheme.inverseSurface
+        }
+        val canvasContent = if (isSystemInDarkTheme()) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.inverseOnSurface
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0E1014))
+                .background(canvasColor)
                 .testTag("viewer_video_surface"),
             contentAlignment = Alignment.Center
         ) {
             val player = activePlayer
             if (player == null) {
-                CircularProgressIndicator(color = Color.White)
+                CircularProgressIndicator(color = canvasContent)
             } else {
                 AndroidView(
                     factory = { ctx ->
@@ -1061,9 +1067,8 @@ private fun ViewerAudioSurface(
             shape = RoundedCornerShape(36.dp),
             border = BorderStroke(
                 1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.outlineVariant
             ),
-            tonalElevation = 2.dp,
             modifier = Modifier
                 .size(232.dp)
                 .aspectRatio(1f)
@@ -1143,10 +1148,6 @@ private fun ViewerAudioSurface(
                 onClick = { player?.seekToPreviousMediaItem() },
                 enabled = player?.hasPreviousMediaItem() == true,
                 shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
                 modifier = Modifier.size(52.dp)
             ) {
                 Icon(
@@ -1183,10 +1184,6 @@ private fun ViewerAudioSurface(
                 onClick = { player?.seekToNextMediaItem() },
                 enabled = player?.hasNextMediaItem() == true,
                 shape = CircleShape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
                 modifier = Modifier.size(52.dp)
             ) {
                 Icon(
@@ -1286,7 +1283,7 @@ private fun ViewerPdfSurface(
 
                 if (activeSession.pageCount > 0) {
                     Surface(
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f),
+                        color = MaterialTheme.colorScheme.inverseSurface,
                         shape = CircleShape,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -1319,9 +1316,8 @@ private fun PdfPageCard(
     }
 
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(10.dp),
-        tonalElevation = 1.dp,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1390,7 +1386,7 @@ private fun ViewerTextSurface(
                     .testTag("viewer_text_surface")
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1454,7 +1450,7 @@ private fun ViewerTextSurface(
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontFamily = FontFamily.Monospace
                                         ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(end = 12.dp)
                                     )
                                 }
@@ -1534,7 +1530,7 @@ private fun ViewerArchiveSurface(
                     .testTag("viewer_archive_surface")
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1707,7 +1703,15 @@ private fun ViewerErrorSurface(
     isDark: Boolean,
     onRetry: (() -> Unit)?
 ) {
-    val contentColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val contentColor = if (isDark) {
+        if (isSystemInDarkTheme()) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.inverseOnSurface
+        }
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
