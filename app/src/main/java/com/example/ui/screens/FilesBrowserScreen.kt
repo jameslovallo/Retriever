@@ -2264,14 +2264,14 @@ private fun SectionHeaderRow(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag(titleTag)
         )
-        FilledTonalIconButton(
+        IconButton(
             onClick = onActionClick,
-            shape = CircleShape,
             modifier = Modifier.testTag(actionTag)
         ) {
             Icon(
                 imageVector = actionIcon,
                 contentDescription = actionContentDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(actionIconSize)
             )
         }
