@@ -2,7 +2,6 @@ package com.example.transfer
 
 import android.app.Notification
 import android.content.Context
-import android.graphics.Color
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
@@ -113,19 +112,18 @@ class TransferWorker(
         archiveName: String? = null
     ): ForegroundInfo {
         val safeTotal = total.coerceAtLeast(1)
-        val title = when {
-            !archiveName.isNullOrBlank() -> "Archiving $archiveName"
-            else -> {
-                val action = if (isMove) "Moving" else "Copying"
-                "$action ${if (total == 1) "1 item" else "$total items"}"
-            }
+        val action = when {
+            !archiveName.isNullOrBlank() -> "Archiving"
+            isMove -> "Moving"
+            else -> "Copying"
         }
+        val title = "$action ${if (safeTotal == 1) "1 item" else "$safeTotal items"}"
         val text = "$completed of $safeTotal complete"
         val notification = if (Build.VERSION.SDK_INT >= 36) {
             val progressStyle = Notification.ProgressStyle()
                 .setStyledByProgress(false)
                 .setProgress((completed * 100 / safeTotal).coerceIn(0, 100))
-                .addProgressSegment(Notification.ProgressStyle.Segment(100).setColor(Color.BLUE))
+                .addProgressSegment(Notification.ProgressStyle.Segment(100))
             Notification.Builder(applicationContext, RoverApplication.TRANSFER_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentTitle(title)
