@@ -182,6 +182,35 @@ fun FileViewerDialog(
     }
     var showWallpaperDialog by remember(currentEntry.id) { mutableStateOf(false) }
     var isApplyingWallpaper by remember { mutableStateOf(false) }
+    val hasSystemWallpaperCropper = remember(viewerRepository) {
+        viewerRepository.hasSystemWallpaperCropper()
+    }
+    val wallpaperFailMsg = stringResource(R.string.wallpaper_update_failed)
+
+    fun launchSystemWallpaper() {
+        if (isApplyingWallpaper) return
+        scope.launch {
+            isApplyingWallpaper = true
+            val intentRes = viewerRepository.createSystemWallpaperIntent(
+                entry = currentEntry,
+                source = resolvedSource
+            )
+            isApplyingWallpaper = false
+            intentRes.fold(
+                onSuccess = { intent ->
+                    showWallpaperDialog = false
+                    runCatching { context.startActivity(intent) }
+                        .onFailure {
+                            viewerSnackbarHostState.showSnackbar(wallpaperFailMsg)
+                        }
+                },
+                onFailure = {
+                    showWallpaperDialog = false
+                    viewerSnackbarHostState.showSnackbar(wallpaperFailMsg)
+                }
+            )
+        }
+    }
 
     LaunchedEffect(currentEntry.id, contentKind, reloadNonce) {
         if (contentKind == ViewerContentKind.UNSUPPORTED) {
@@ -304,7 +333,13 @@ fun FileViewerDialog(
                         onClose = onDismiss,
                         onPrev = { onNavigateDelta(-1) },
                         onNext = { onNavigateDelta(1) },
-                        onSetWallpaper = { showWallpaperDialog = true },
+                        onSetWallpaper = {
+                            if (hasSystemWallpaperCropper) {
+                                launchSystemWallpaper()
+                            } else {
+                                showWallpaperDialog = true
+                            }
+                        },
                         onShare = { onShare(currentEntry) }
                     )
                 }
@@ -389,10 +424,6 @@ fun FileViewerDialog(
     }
 
     if (showWallpaperDialog && contentKind == ViewerContentKind.IMAGE) {
-        val hasSystemCropper = remember(viewerRepository) {
-            viewerRepository.hasSystemWallpaperCropper()
-        }
-        val wallpaperFailMsg = stringResource(R.string.wallpaper_update_failed)
         val wallpaperHomeMsg = stringResource(R.string.wallpaper_updated_home)
         val wallpaperLockMsg = stringResource(R.string.wallpaper_updated_lock)
         val wallpaperBothMsg = stringResource(R.string.wallpaper_updated_both)
@@ -506,32 +537,9 @@ fun FileViewerDialog(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (hasSystemCropper) {
+                    if (hasSystemWallpaperCropper) {
                         OutlinedButton(
-                            onClick = {
-                                if (isApplyingWallpaper) return@OutlinedButton
-                                scope.launch {
-                                    isApplyingWallpaper = true
-                                    val intentRes = viewerRepository.createSystemWallpaperIntent(
-                                        entry = currentEntry,
-                                        source = resolvedSource
-                                    )
-                                    isApplyingWallpaper = false
-                                    intentRes.fold(
-                                        onSuccess = { intent ->
-                                            showWallpaperDialog = false
-                                            runCatching { context.startActivity(intent) }
-                                                .onFailure {
-                                                    viewerSnackbarHostState.showSnackbar(wallpaperFailMsg)
-                                                }
-                                        },
-                                        onFailure = {
-                                            showWallpaperDialog = false
-                                            viewerSnackbarHostState.showSnackbar(wallpaperFailMsg)
-                                        }
-                                    )
-                                }
-                            },
+                            onClick = { launchSystemWallpaper() },
                             enabled = !isApplyingWallpaper,
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
